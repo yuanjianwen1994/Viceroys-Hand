@@ -14,6 +14,7 @@ using Eremite.Buildings;
 using Eremite.Controller;
 using Eremite.Model;
 using Eremite.Model.Configs;
+using Eremite.Model.Effects;
 using Eremite.Model.Orders;
 using Eremite.Model.State;
 using Eremite.Services;
@@ -133,7 +134,7 @@ namespace AtsLiveBridge
     public sealed class BridgeBehaviour : MonoBehaviour
     {
         private const int Port = 27182;
-        private const string BridgeVersion = "1.2.0";
+        private const string BridgeVersion = "1.3.0";
         private static readonly JsonSerializerSettings SafeJsonSettings = new JsonSerializerSettings
         {
             ReferenceLoopHandling = ReferenceLoopHandling.Ignore,
@@ -1176,11 +1177,397 @@ namespace AtsLiveBridge
             }
             catch (Exception ex) { sectionErrors.Add("glades:" + ex.Message); RecordError("glades", ex); }
 
+            // 11. Live Glade Events / Relics (Fair-Play: only seen & unresolved)
+            try
+            {
+                var bs = gs.BuildingsService;
+                if (bs != null && bs.Relics != null)
+                {
+                    float gTime = gs.GameTimeService != null ? gs.GameTimeService.Time : 0f;
+                    var liveRelics = new List<object>();
+                    foreach (var kv in bs.Relics)
+                    {
+                        var rel = kv.Value;
+                        if (rel == null || rel.state == null || rel.model == null) continue;
+                        if (!rel.state.seen || rel.state.investigationFinished) continue;
+
+                        int assignedW = 0;
+                        if (rel.state.workers != null)
+                        {
+                            for (int wi = 0; wi < rel.state.workers.Length; wi++)
+                            {
+                                if (rel.state.workers[wi] > 0) assignedW++;
+                            }
+                        }
+                        int maxW = rel.Workplaces != null && rel.Workplaces.Length > 0 ? rel.Workplaces.Length : 2;
+                        float nextEffLeft = -1f;
+                        bool hasDyn = rel.model.hasDynamicEffects;
+                        try
+                        {
+                            if (hasDyn && !rel.IsLastDynamicEffectReached())
+                            {
+                                float val = rel.state.nextDynamicEffectChange;
+                                float iv = rel.GetNextDynamicEffectsInterval();
+                                if (val > gTime) nextEffLeft = val - gTime;
+                                else if (val > 0f && val <= iv + 2f) nextEffLeft = val;
+                                else nextEffLeft = 0f;
+                            }
+                        }
+                        catch { }
+
+                        var threatEffects = new List<object>();
+                        try
+                        {
+                            if (rel.model.effectsTiers != null && rel.model.effectsTiers.Length > 0)
+                            {
+                                int curIdx = rel.state.currentDynamicEffect;
+                                int targetTier = curIdx + 1;
+                                if (targetTier < 0) targetTier = 0;
+                                if (targetTier < rel.model.effectsTiers.Length && rel.model.effectsTiers[targetTier] != null)
+                                {
+                                    var step = rel.model.effectsTiers[targetTier];
+                                    if (step.effect != null)
+                                    {
+                                        for (int ei = 0; ei < step.effect.Length; ei++)
+                                        {
+                                            var ed = SerializeEffectDetail(step.effect[ei]);
+                                            if (ed != null) threatEffects.Add(ed);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+
+                        var decList = new List<object>();
+                        try
+                        {
+                            var diff = rel.Difficulty;
+                            if (diff != null && diff.decisions != null)
+                            {
+                                for (int di = 0; di < diff.decisions.Length; di++)
+                                {
+                                    var dec = diff.decisions[di];
+                                    if (dec == null) continue;
+                                    string dLabel = "";
+                                    try { dLabel = rel.GetDecisionLabel(di); } catch { }
+
+                                    var reqGoods = new List<object>();
+                                    try
+                                    {
+                                        var rSets = dec.RequriedGoods;
+                                        if (rSets != null)
+                                        {
+                                            for (int si = 0; si < rSets.Length; si++)
+                                            {
+                                                var gset = rSets[si];
+                                                if (gset == null || gset.goods == null) continue;
+                                                var alts = new List<object>();
+                                                for (int gi = 0; gi < gset.goods.Length; gi++)
+                                                {
+                                                    var gref = gset.goods[gi];
+                                                    if (gref == null || gref.good == null) continue;
+                                                    alts.Add(new Dictionary<string, object>
+                                                    {
+                                                        { "good", gref.good.Name },
+                                                        { "amount", gref.amount }
+                                                    });
+                                                }
+                                                if (alts.Count > 0) reqGoods.Add(alts);
+                                            }
+                                        }
+                                    }
+                                    catch { }
+
+                                    var workEffs = new List<object>();
+                                    try
+                                    {
+                                        if (dec.workingEffects != null)
+                                        {
+                                            for (int wi = 0; wi < dec.workingEffects.Length; wi++)
+                                            {
+                                                var ed = SerializeEffectDetail(dec.workingEffects[wi]);
+                                                if (ed != null) workEffs.Add(ed);
+                                            }
+                                        }
+                                    }
+                                    catch { }
+
+                                    var rewEffs = new List<object>();
+                                    try
+                                    {
+                                        if (rel.model.decisionsRewards != null && di < rel.model.decisionsRewards.Length && rel.model.decisionsRewards[di] != null)
+                                        {
+                                            var allEffs = rel.model.decisionsRewards[di].GetAllEffects();
+                                            if (allEffs != null)
+                                            {
+                                                foreach (var reff in allEffs)
+                                                {
+                                                    var ed = SerializeEffectDetail(reff);
+                                                    if (ed != null) rewEffs.Add(ed);
+                                                }
+                                            }
+                                        }
+                                    }
+                                    catch { }
+
+                                    decList.Add(new Dictionary<string, object>
+                                    {
+                                        { "index", di },
+                                        { "label", dLabel },
+                                        { "workingTime", dec.workingTime },
+                                        { "requiredGoods", reqGoods },
+                                        { "workingEffects", workEffs },
+                                        { "rewards", rewEffs }
+                                    });
+                                }
+                            }
+                        }
+                        catch { }
+
+                        float fullWt = 0f, expLeft = 0f, wtMax = 0f;
+                        bool allDeliv = true;
+                        try { fullWt = rel.GetFullWorkTime(); } catch { }
+                        try { expLeft = rel.GetExpectedWorkingTimeLeft(); } catch { }
+                        try { wtMax = rel.GetWorkTimeWith(maxW); } catch { }
+                        try { allDeliv = rel.AllRelicGoodsDelivered(); } catch { }
+
+                        liveRelics.Add(new Dictionary<string, object>
+                        {
+                            { "id", rel.state.id },
+                            { "model", rel.state.model },
+                            { "displayName", rel.DisplayName },
+                            { "dangerLevel", (int)rel.model.dangerLevel },
+                            { "isDangerous", rel.model.IsDangerous },
+                            { "isNegative", rel.model.IsNegative },
+                            { "isContinuous", rel.AreEffectsContinuous() },
+                            { "areEffectsPermanent", rel.model.areEffectsPermanent },
+                            { "hasDynamicEffects", hasDyn },
+                            { "investigationStarted", rel.state.investigationStarted },
+                            { "investigationFinished", rel.state.investigationFinished },
+                            { "workProgress", rel.state.workProgress },
+                            { "decisionIndex", rel.state.decisionIndex },
+                            { "assignedWorkers", assignedW },
+                            { "maxWorkers", maxW },
+                            { "allGoodsDelivered", allDeliv },
+                            { "fullWorkTime", fullWt },
+                            { "expectedWorkTimeLeft", expLeft },
+                            { "workTimeMaxWorkers", wtMax },
+                            { "nextEffectTimeLeft", nextEffLeft },
+                            { "currentDynamicEffect", rel.state.currentDynamicEffect },
+                            { "threatEffects", threatEffects },
+                            { "decisions", decList }
+                        });
+                    }
+                    root["liveRelics"] = liveRelics;
+                }
+            }
+            catch (Exception ex) { sectionErrors.Add("liveRelics:" + ex.Message); RecordError("liveRelics", ex); }
+
+            // 12. Sealed Forest Continuous 4-Stage Quest Chain & Plagues
+            try
+            {
+                var sealSvc = gs.GameSealService;
+                bool isSealedBiome = sealSvc != null && sealSvc.IsSealedBiome();
+                if (!isSealedBiome && cond != null && !string.IsNullOrEmpty(cond.biomeName) && cond.biomeName.IndexOf("Sealed", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    isSealedBiome = true;
+                }
+                if (isSealedBiome)
+                {
+                    bool isSealComp = false;
+                    try { if (sealSvc != null) isSealComp = sealSvc.IsSealCompleted(); } catch { }
+
+                    object curPlagueObj = null;
+                    object nextPlagueObj = null;
+                    if (st != null && st.SealGame != null)
+                    {
+                        if (!string.IsNullOrEmpty(st.SealGame.currentEffect))
+                        {
+                            try { curPlagueObj = SerializeEffectDetail(main.Settings.GetEffect(st.SealGame.currentEffect)); } catch { }
+                        }
+                        if (!string.IsNullOrEmpty(st.SealGame.nextEffect))
+                        {
+                            try { nextPlagueObj = SerializeEffectDetail(main.Settings.GetEffect(st.SealGame.nextEffect)); } catch { }
+                        }
+                    }
+
+                    bool sealFound = false;
+                    var stagesList = new List<object>();
+                    int activeStageIdx = 0;
+                    int completedStages = 0;
+
+                    var bs = gs.BuildingsService;
+                    if (bs != null && bs.Seals != null)
+                    {
+                        foreach (var kv in bs.Seals)
+                        {
+                            var seal = kv.Value;
+                            if (seal == null || seal.state == null || seal.model == null) continue;
+
+                            try { if (seal.CanBePicked()) sealFound = true; } catch { }
+                            if (!sealFound && st != null && st.World != null && st.World.glades != null)
+                            {
+                                foreach (var gl in st.World.glades)
+                                {
+                                    if (gl != null && gl.wasDiscovered && gl.fields != null && gl.fields.Contains(seal.state.field))
+                                    {
+                                        sealFound = true;
+                                        break;
+                                    }
+                                }
+                            }
+
+                            var kits = seal.state.kits;
+                            var kModels = seal.model.kitsLevels;
+                            if (kits != null)
+                            {
+                                for (int ki = 0; ki < kits.Length; ki++)
+                                {
+                                    var kState = kits[ki];
+                                    var kModel = (kModels != null && ki < kModels.Length) ? kModels[ki] : null;
+                                    bool kComp = kState != null && kState.completedIndex >= 0;
+                                    if (kComp) completedStages++;
+
+                                    var optsList = new List<object>();
+                                    if (kState != null && kState.orders != null)
+                                    {
+                                        for (int pi = 0; pi < kState.orders.Length; pi++)
+                                        {
+                                            var os = kState.orders[pi];
+                                            var pm = (kModel != null && kModel.parts != null && pi < kModel.parts.Length) ? kModel.parts[pi] : null;
+                                            OrderModel om = null;
+                                            if (os != null && !string.IsNullOrEmpty(os.model))
+                                            {
+                                                try { om = main.Settings.GetOrder(os.model); } catch { }
+                                            }
+                                            if (om == null && pm != null) om = pm.order;
+
+                                            bool canComp = false;
+                                            try
+                                            {
+                                                if (gs.OrdersService != null && os != null && om != null && !os.completed)
+                                                    canComp = gs.OrdersService.CanComplete(os, om);
+                                            }
+                                            catch { }
+
+                                            var objList = new List<object>();
+                                            try
+                                            {
+                                                if (om != null && os != null && os.objectives != null)
+                                                {
+                                                    var logics = om.GetLogics(os);
+                                                    if (logics != null)
+                                                    {
+                                                        for (int li = 0; li < logics.Length && li < os.objectives.Length; li++)
+                                                        {
+                                                            var lg = logics[li];
+                                                            var ost = os.objectives[li];
+                                                            if (lg == null || ost == null) continue;
+                                                            objList.Add(new Dictionary<string, object>
+                                                            {
+                                                                { "type", lg.Type.ToString() },
+                                                                { "text", lg.GetObjectiveText(ost) },
+                                                                { "amountText", lg.GetAmountText(ost) },
+                                                                { "completed", lg.IsCompleted(ost) }
+                                                            });
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            catch { }
+
+                                            optsList.Add(new Dictionary<string, object>
+                                            {
+                                                { "partIndex", pi },
+                                                { "name", pm != null ? SafeText(pm.displayName) : "" },
+                                                { "description", pm != null ? SafeText(pm.description) : "" },
+                                                { "orderModel", os != null ? os.model : (om != null ? om.Name : "") },
+                                                { "completed", os != null && os.completed },
+                                                { "canComplete", canComp },
+                                                { "objectives", objList }
+                                            });
+                                        }
+                                    }
+
+                                    object stageRew = null;
+                                    try
+                                    {
+                                        if (kModel != null && kModel.reward != null)
+                                            stageRew = SerializeEffectDetail(kModel.reward);
+                                    }
+                                    catch { }
+
+                                    stagesList.Add(new Dictionary<string, object>
+                                    {
+                                        { "stageIndex", ki },
+                                        { "completed", kComp },
+                                        { "completedPartIndex", kState != null ? kState.completedIndex : -1 },
+                                        { "reward", stageRew },
+                                        { "options", optsList }
+                                    });
+                                }
+                                activeStageIdx = completedStages < kits.Length ? completedStages : Math.Max(0, kits.Length - 1);
+                            }
+                            break;
+                        }
+                    }
+
+                    root["seal"] = new Dictionary<string, object>
+                    {
+                        { "isSealedBiome", true },
+                        { "isSealCompleted", isSealComp },
+                        { "sealFound", sealFound },
+                        { "activeStageIndex", activeStageIdx },
+                        { "totalStages", stagesList.Count > 0 ? stagesList.Count : 4 },
+                        { "completedStages", completedStages },
+                        { "currentPlague", curPlagueObj },
+                        { "nextPlague", nextPlagueObj },
+                        { "stages", stagesList }
+                    };
+                }
+            }
+            catch (Exception ex) { sectionErrors.Add("seal:" + ex.Message); RecordError("seal", ex); }
+
             if (sectionErrors.Count > 0)
             {
                 root["sectionErrors"] = sectionErrors;
             }
             return JsonConvert.SerializeObject(root, SafeJsonSettings);
+        }
+
+        private static Dictionary<string, object> SerializeEffectDetail(EffectModel em)
+        {
+            if (em == null) return null;
+            var d = new Dictionary<string, object>
+            {
+                { "id", em.Name },
+                { "displayName", em.DisplayName },
+                { "description", em.Description },
+                { "isPositive", em.IsPositive }
+            };
+            var gr = em as GlobalResolveEffectEffectModel;
+            if (gr != null && gr.effect != null)
+            {
+                d["resolveDelta"] = gr.effect.resolve;
+            }
+            var rr = em as RaceResolveEffectEffectModel;
+            if (rr != null && rr.effect != null)
+            {
+                d["raceResolveDelta"] = rr.effect.resolve;
+                d["targetRace"] = rr.race != null ? rr.race.Name : "";
+            }
+            var hm = em as HostilityEffectModel;
+            if (hm != null)
+            {
+                d["hostilityDelta"] = hm.amount;
+            }
+            var bm = em as EnginesBlightRateEffectModel;
+            if (bm != null)
+            {
+                d["blightRateDelta"] = bm.amount;
+            }
+            return d;
         }
 
         private void ProcessPendingIcons(IController main)

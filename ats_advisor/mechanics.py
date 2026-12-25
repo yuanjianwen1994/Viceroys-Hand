@@ -1,6 +1,7 @@
 """Exact Against the Storm v1.11.5R mechanics formulas (verified from Assembly-CSharp.dll)."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from ats_advisor.game_db import GameDB
@@ -383,7 +384,7 @@ def compute_strategic_reserves(
     safe_fuel_sec = hearths * mods["fuel_burn_mult"] * lookahead_sec * (1.40 if bprof["wood_scarce"] else 1.15)
     fuel_shortage = total_fuel_sec <= safe_fuel_sec * 1.25
 
-    # Species needs & active orders
+    # Species needs, active orders, and Seal quest goods
     species_need_pops: dict[str, int] = {}
     homeless = 0
     for rname, sp in snap.species.items():
@@ -403,6 +404,7 @@ def compute_strategic_reserves(
                 en = gm.get("en", "").lower()
                 if en and len(en) > 3 and en in om:
                     order_need_goods.add(gid)
+    seal_need_goods = collect_active_seal_goods(snap, db)
 
     p6_build = mods["building_cost_mult"]
     p8_fuel = mods["fuel_burn_mult"]
@@ -512,6 +514,9 @@ def compute_strategic_reserves(
         if g in order_need_goods:
             reserve += 15
             reasons.append("进行中女王指令所需物资")
+        if g in seal_need_goods:
+            reserve += 15
+            reasons.append("古老封印当前阶段任务所需物资")
 
         reserve = max(0, reserve)
         if hard_locked:
@@ -725,6 +730,11 @@ def detect_settlement_archetype(
     else:
         pop_guide = f"当前 {pop} 人已高于建议上限 {t_max}，可严控新流民降低敌意"
 
+    is_sealed = bool(snap.seal and snap.seal.is_sealed_biome)
+    win_ch = list(p_meta["win_channels"])
+    if is_sealed:
+        win_ch.insert(0, "🔮 推进古老封印 4 阶段连续任务链（封印关声望不直接获胜）")
+
     return {
         "primary": p_meta,
         "secondary": s_meta,
@@ -732,5 +742,230 @@ def detect_settlement_archetype(
         "target_pop_min": t_min,
         "target_pop_max": t_max,
         "population_guidance": pop_guide,
-        "win_channels": p_meta["win_channels"],
+        "win_channels": win_ch,
+        "is_sealed_biome": is_sealed,
     }
+
+
+_GLOBAL_RES_RE = re.compile(
+    r"(?:([+-]?\d+)\s*(?:to\s*)?Global\s*Resolve|全局满意度\s*([+-]?\d+)|([+-]?\d+)\s*全局满意度)",
+    re.IGNORECASE,
+)
+_HOSTILITY_RE = re.compile(
+    r"(?:([+-]?\d+)\s*(?:to\s*)?Hostility|森林敌意\s*([+-]?\d+)|([+-]?\d+)\s*敌意)",
+    re.IGNORECASE,
+)
+
+
+def parse_effect_impacts(effects: list[dict[str, Any]]) -> dict[str, Any]:
+    """Extract numeric resolve/hostility/risk deltas from serialized EffectModel entries."""
+    global_res = 0
+    race_res: dict[str, int] = {}
+    hostility_delta = 0
+    blight_risk = False
+    drain_risk = False
+    villager_risk = False
+    tags: list[str] = []
+
+    for eff in effects or []:
+        if not isinstance(eff, dict):
+            continue
+        desc = f"{eff.get('displayName', '')} {eff.get('description', '')}".strip()
+        low = desc.lower()
+
+        gres = eff.get("resolveDelta")
+        if gres is not None:
+            gval = int(round(float(gres)))
+            global_res += gval
+            if gval != 0:
+                tags.append(f"全局满意度 {gval:+d}")
+        else:
+            m = _GLOBAL_RES_RE.search(desc)
+            if m:
+                raw_n = next((g for g in m.groups() if g is not None), None)
+                if raw_n is not None:
+                    gval = int(raw_n)
+                    global_res += gval
+                    if gval != 0:
+                        tags.append(f"全局满意度 {gval:+d}")
+
+        rres = eff.get("raceResolveDelta")
+        tr = str(eff.get("targetRace") or "")
+        if rres is not None and tr:
+            rval = int(round(float(rres)))
+            race_res[tr] = race_res.get(tr, 0) + rval
+            if rval != 0:
+                tags.append(f"{tr} 满意度 {rval:+d}")
+
+        hdel = eff.get("hostilityDelta")
+        if hdel is not None:
+            hval = int(round(float(hdel)))
+            hostility_delta += hval
+            if hval != 0:
+                tags.append(f"森林敌意 {hval:+d}")
+        else:
+            mh = _HOSTILITY_RE.search(desc)
+            if mh:
+                raw_h = next((g for g in mh.groups() if g is not None), None)
+                if raw_h is not None:
+                    hval = int(raw_h)
+                    hostility_delta += hval
+                    if hval != 0:
+                        tags.append(f"森林敌意 {hval:+d}")
+
+        if eff.get("blightRateDelta") or any(k in low for k in ("cyst", "blight", "疫腐", "囊肿")):
+            blight_risk = True
+            tags.append("增加疫腐囊肿/腐化")
+        if any(k in low for k in ("destroy", "burn", "consume", "lose", "销毁", "消耗", "失去", "破坏")):
+            drain_risk = True
+            tags.append("持续损耗物资/建筑")
+        if any(k in low for k in ("kill", "leave", "die", "villager", "死亡", "离村")) and not eff.get("isPositive", False):
+            villager_risk = True
+            tags.append("居民死亡/离村风险")
+
+        if not tags and desc and not eff.get("isPositive", False):
+            lbl = str(eff.get("displayName") or eff.get("id") or desc[:20])
+            tags.append(lbl[:28])
+
+    return {
+        "global_resolve_delta": global_res,
+        "race_resolve_deltas": race_res,
+        "hostility_delta": hostility_delta,
+        "blight_risk": blight_risk,
+        "drain_risk": drain_risk,
+        "villager_risk": villager_risk,
+        "tags": list(dict.fromkeys(tags)),
+    }
+
+
+def active_relic_working_debuffs(snap: SettlementSnapshot) -> dict[str, Any]:
+    """Summarize temporary workingEffects currently active on in-progress glade events."""
+    active_list: list[dict[str, Any]] = []
+    tot_gres = 0
+    tot_host = 0
+    persists_into_storm = False
+    max_left = 0.0
+
+    for rel in snap.active_relics:
+        if not rel.seen or not rel.investigation_started or rel.investigation_finished:
+            continue
+        idx = rel.decision_index
+        if idx < 0 or idx >= len(rel.decisions):
+            continue
+        dec = rel.decisions[idx]
+        weffs = dec.get("workingEffects") or []
+        if not weffs:
+            continue
+        imp = parse_effect_impacts(weffs)
+        left = float(rel.expected_work_time_left or 0.0)
+        if left <= 0.0 and rel.full_work_time > 0.0:
+            left = max(0.0, (1.0 - float(rel.work_progress or 0.0)) * float(rel.full_work_time))
+        clears_before = snap.season == 1 and 0.0 < left < float(snap.time_till_next_season or 0.0)
+        overlaps_storm = snap.season == 2 or (snap.season == 1 and not clears_before)
+        if overlaps_storm:
+            persists_into_storm = True
+        tot_gres += imp["global_resolve_delta"]
+        tot_host += imp["hostility_delta"]
+        max_left = max(max_left, left)
+        active_list.append({
+            "relic_id": rel.id,
+            "model": rel.model,
+            "label": rel.display_name or rel.model,
+            "time_left_sec": round(left, 1),
+            "clears_before_storm": clears_before,
+            "overlaps_storm": overlaps_storm,
+            "impacts": imp,
+        })
+
+    return {
+        "active_list": active_list,
+        "total_global_resolve_delta": tot_gres,
+        "total_hostility_delta": tot_host,
+        "persists_into_storm": persists_into_storm,
+        "max_time_left": round(max_left, 1),
+    }
+
+
+def collect_active_relic_missing_goods(
+    snap: SettlementSnapshot,
+    db: GameDB,
+) -> dict[str, dict[str, Any]]:
+    """Return exact goods needed to solve currently discovered unresolved glade events."""
+    missing_map: dict[str, dict[str, Any]] = {}
+    for rel in snap.active_relics:
+        if not rel.seen or rel.investigation_finished or rel.all_goods_delivered or not rel.decisions:
+            continue
+        urgent = (rel.next_effect_time_left >= 0 and rel.next_effect_time_left <= 180.0) or not rel.investigation_started
+        rel_lbl = rel.display_name or db.t(rel.model)
+
+        if 0 <= rel.decision_index < len(rel.decisions):
+            cand_decs = [rel.decisions[rel.decision_index]]
+        else:
+            cand_decs = rel.decisions
+
+        best_deficits: dict[str, int] | None = None
+        best_cost = 1e9
+        for dec in cand_decs:
+            req_slots = dec.get("requiredGoods") or []
+            if not req_slots:
+                best_deficits = {}
+                break
+            cur_def: dict[str, int] = {}
+            cur_cost = 0.0
+            for slot in req_slots:
+                if not slot:
+                    continue
+                chosen_g = ""
+                chosen_miss = 999999
+                for alt in slot:
+                    gn = str(alt.get("good", ""))
+                    amt = int(alt.get("amount", 0))
+                    miss = max(0, amt - int(snap.goods.get(gn, 0)))
+                    if miss < chosen_miss:
+                        chosen_miss = miss
+                        chosen_g = gn
+                if chosen_miss > 0 and chosen_g:
+                    cur_def[chosen_g] = cur_def.get(chosen_g, 0) + chosen_miss
+                    cur_cost += chosen_miss
+            if cur_cost < best_cost:
+                best_cost = cur_cost
+                best_deficits = cur_def
+
+        for gn, mamt in (best_deficits or {}).items():
+            prev = missing_map.get(gn)
+            if prev is None or mamt > prev["missing"]:
+                missing_map[gn] = {"missing": mamt, "relic": rel_lbl, "urgent": urgent}
+    return missing_map
+
+
+def collect_active_seal_goods(snap: SettlementSnapshot, db: GameDB) -> set[str]:
+    """Identify goods referenced in the active uncompleted Seal quest stage."""
+    seal = snap.seal
+    if seal is None or not seal.is_sealed_biome or not seal.seal_found or seal.is_seal_completed:
+        return set()
+    if seal.active_stage_index < 0 or seal.active_stage_index >= len(seal.stages):
+        return set()
+    stage = seal.stages[seal.active_stage_index]
+    if stage.get("completed"):
+        return set()
+
+    text_chunks: list[str] = []
+    for opt in stage.get("options") or []:
+        if opt.get("completed"):
+            continue
+        text_chunks.append(str(opt.get("name", "")))
+        text_chunks.append(str(opt.get("description", "")))
+        for obj in opt.get("objectives") or []:
+            if not obj.get("completed"):
+                text_chunks.append(str(obj.get("text", "")))
+    joined_low = " ".join(text_chunks).lower()
+    if not joined_low.strip():
+        return set()
+
+    matched: set[str] = set()
+    for gid, gm in db.all_goods().items():
+        en = str(gm.get("en", "")).lower()
+        zh = str(gm.get("zh", "")).lower()
+        if (en and len(en) > 3 and en in joined_low) or (zh and len(zh) >= 2 and zh in joined_low):
+            matched.add(gid)
+    return matched

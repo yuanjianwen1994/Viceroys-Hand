@@ -14,9 +14,9 @@ from ats_advisor.server import AdvisorStateHub, start_http_server_with_port_fall
 from bridge.bridge_manager import get_bridge_status, install_bridge, uninstall_bridge
 
 
-def _qt_available() -> bool:
+def _desktop_available() -> bool:
     try:
-        import PySide6.QtWidgets  # noqa: F401
+        import webview  # noqa: F401
         return True
     except Exception:
         return False
@@ -38,6 +38,12 @@ def print_cli_report(payload: dict) -> None:
         f"群落: {s.get('biome')} | 难度: {s.get('difficulty')} | 第 {s.get('year')} 年 {s.get('season_label')} "
         f"(余 {int(s.get('time_till_next_season', 0))}s)"
     )
+    if s.get("is_sealed_biome") and s.get("seal"):
+        seal_s = s["seal"]
+        print(
+            f"🔮 古老封印: {seal_s.get('completed_stages')}/{seal_s.get('total_stages')} 阶段"
+            f" ({'已定位' if seal_s.get('seal_found') else '寻迹中'})"
+        )
     print(
         f"声望: {s.get('reputation')}/{s.get('reputation_to_win')} | 焦躁: {s.get('impatience')}/{s.get('impatience_limit')} | "
         f"敌意: Lv.{s.get('hostility_level')} ({s.get('hostility_points')}点, 升级差{s.get('pts_to_next_hostility')}) | "
@@ -69,9 +75,9 @@ def print_cli_report(payload: dict) -> None:
 
 
 def main() -> int:
-    default_mode = "qt" if (getattr(sys, "frozen", False) or _qt_available()) else "web"
+    default_mode = "desktop" if (getattr(sys, "frozen", False) or _desktop_available()) else "web"
     parser = argparse.ArgumentParser(description=f"{__app_name__} - 《风暴之城》实时决策助手")
-    parser.add_argument("--mode", choices=["qt", "web", "hud", "cli"], default=default_mode)
+    parser.add_argument("--mode", choices=["desktop", "qt", "web", "hud", "cli"], default=default_mode)
     parser.add_argument("--host", default="0.0.0.0", help="Web服务绑定地址 (默认 0.0.0.0 允许局域网访问)")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--once", action="store_true", help="CLI模式下仅运行一次并退出")
@@ -129,10 +135,10 @@ def main() -> int:
         except Exception:
             pass
 
-    if args.mode == "qt":
-        from ats_advisor.qt_app import run_qt_app
+    if args.mode in ("desktop", "qt"):
+        from ats_advisor.desktop_app import run_desktop_app
         try:
-            return run_qt_app(hub=hub, local_url=local_url, lan_urls=lan_ips, on_quit=_shutdown)
+            return run_desktop_app(hub=hub, local_url=local_url, lan_urls=lan_ips, on_quit=_shutdown)
         finally:
             _shutdown()
 

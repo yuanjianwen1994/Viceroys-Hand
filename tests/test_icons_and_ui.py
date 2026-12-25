@@ -117,6 +117,7 @@ def test_live_bridge_icon_fetch_caches_png_on_disk(tmp_path: pathlib.Path, monke
 
 def test_http_server_serves_icon_route_and_storm_forge_web_ui(tmp_path: pathlib.Path, monkeypatch) -> None:
     _reset_icon_state(monkeypatch, tmp_path)
+    monkeypatch.setattr("ats_advisor.server.save_user_settings", lambda *a, **kw: None)
     cfg = AdvisorConfig(server_host="127.0.0.1", server_port=0, live_bridge_url="http://127.0.0.1:29999")
     hub = AdvisorStateHub(cfg)
     hub.refresh_once()
@@ -131,6 +132,9 @@ def test_http_server_serves_icon_route_and_storm_forge_web_ui(tmp_path: pathlib.
             assert "/api/icon/" in html_doc
             assert "resolve-meter" in html_doc
             assert "tabular-nums" in html_doc
+            assert "settingsModal" in html_doc
+            assert "compact-hud" in html_doc
+            assert "fmtLabel" in html_doc
 
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/icon/race/Human", timeout=3) as r:
             assert r.status == 200
@@ -141,45 +145,20 @@ def test_http_server_serves_icon_route_and_storm_forge_web_ui(tmp_path: pathlib.
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/icon/good/%5BFood%20Processed%5D%20Pie.png", timeout=3) as r:
             assert r.status == 200
             assert b"<svg" in r.read()
+
+        import json
+
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/llm_settings",
+            data=json.dumps({"llm_url": "http://127.0.0.1:9999/v1", "llm_model": "test-model"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=3) as r:
+            res = json.loads(r.read().decode("utf-8"))
+            assert res["ok"] is True
+            assert res["payload"]["settings"]["llm_url"] == "http://127.0.0.1:9999/v1"
+            assert res["payload"]["settings"]["llm_model"] == "test-model"
     finally:
         srv.shutdown()
         srv.server_close()
-
-
-def test_qt_storm_forge_ui_renders_icons_season_and_progress(tmp_path: pathlib.Path, monkeypatch) -> None:
-    _reset_icon_state(monkeypatch, tmp_path)
-    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtWidgets import QApplication
-    from ats_advisor.qt_app import MainWindow
-
-    # Seed one cached PNG so QTextBrowser + QTableWidget exercise real PNG loading
-    cached_race = icons._cache_path("race", "Human")
-    cached_race.parent.mkdir(parents=True, exist_ok=True)
-    cached_race.write_bytes(_FAKE_PNG)
-
-    app = QApplication.instance() or QApplication([])
-    cfg = AdvisorConfig()
-    hub = AdvisorStateHub(cfg)
-    payload = copy.deepcopy(hub.refresh_once())
-    if payload["report"].get("mode") == "settlement":
-        payload["report"]["summary"]["season"] = 2
-
-    win = MainWindow(hub=hub, local_url="http://127.0.0.1:8765", lan_urls=[])
-    try:
-        win.show()
-        win.update_from_payload(payload)
-        app.processEvents()
-        if payload["report"].get("mode") == "settlement":
-            assert win.top_bar.property("season") == "2"
-            assert win.tbl_species.rowCount() > 0
-            assert not win.tbl_species.item(0, 0).icon().isNull()
-
-        # Toggle compact HUD mode cleanly
-        win.btn_compact.setChecked(True)
-        app.processEvents()
-        assert win.compact_browser.isVisible() is True
-        win.btn_compact.setChecked(False)
-        app.processEvents()
-        assert win.tabs.isVisible() is True
-    finally:
-        win.close()

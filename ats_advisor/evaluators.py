@@ -14,13 +14,17 @@ from ats_advisor.mechanics import (
     amber_unit_scale,
     biome_resource_profile,
     blightrot_storm_forecast,
+    collect_active_relic_missing_goods,
+    collect_active_seal_goods,
     compute_strategic_reserves,
     detect_settlement_archetype,
     food_runway_seconds,
     fuel_runway_seconds,
     hostility_level_info,
     impatience_forecast,
+    parse_effect_impacts,
     prestige_modifiers,
+    project_species_resolve,
     species_resolve_threshold,
 )
 from ats_advisor.models import DecisionRecommendation, EmbarkationState, SettlementSnapshot
@@ -599,6 +603,8 @@ def _evaluate_trader_buys(
 
     avail_service_needs: set[str] = set()
     workshop_inputs: dict[str, list[str]] = {}
+    relic_missing = collect_active_relic_missing_goods(snap, db)
+    seal_goods = collect_active_seal_goods(snap, db)
     for b in snap.buildings:
         binfo = db.get_building(b.model)
         if b.category == "institution":
@@ -708,6 +714,22 @@ def _evaluate_trader_buys(
                 best_val = val
                 tag = "[买入交指令]"
                 reasons = [f"加速完成进行中女王指令拿 +1 声望（补 {rec_qty} 个约 {rec_qty * buy_px:.1f} 琥珀）"]
+
+        if gname in relic_missing:
+            rm_info = relic_missing[gname]
+            rec_qty = min(amt, max(2, int(rm_info["missing"])))
+            val = 15.5 if rm_info.get("urgent") else 12.5
+            if val > best_val:
+                best_val = val
+                tag = "[买入解当前事件]"
+                reasons = [f"🚨 精确补齐【{rm_info['relic']}】所需物资（缺 {rm_info['missing']} 个，购 {rec_qty} 约 {rec_qty * buy_px:.1f} 琥珀）"]
+        elif gname in seal_goods and stock < 18:
+            rec_qty = min(amt, max(4, 15 - stock))
+            val = 15.0
+            if val > best_val:
+                best_val = val
+                tag = "[买入推封印]"
+                reasons = [f"🔮 古老封印当前阶段任务所需物资（补 {rec_qty} 个约 {rec_qty * buy_px:.1f} 琥珀）"]
 
         if unresolved_relics > 0 and gname in _EVENT_COMMON_SOLVERS and stock < 12:
             rec_qty = min(amt, 8)
@@ -971,15 +993,226 @@ def evaluate_trade(
     )
 
 
+def _simulate_storm_with_debuff(
+    snap: SettlementSnapshot,
+    db: GameDB,
+    deb_imp: dict[str, Any],
+) -> list[str]:
+    """Simulate Storm resolve adding not-yet-applied temporary working debuffs."""
+    extra_pts = int(deb_imp.get("hostility_delta", 0))
+    new_lvl = max(0, (snap.hostility.points + extra_pts) // 100)
+    proj = project_species_resolve(snap, db, season=2, hostility_level_override=new_lvl)
+    gres = int(deb_imp.get("global_resolve_delta", 0))
+    race_d = deb_imp.get("race_resolve_deltas") or {}
+    crashes: list[str] = []
+    for rname, sp in snap.species.items():
+        if sp.population <= 0:
+            continue
+        val = proj.get(rname, 0.0) + gres + int(race_d.get(rname, 0))
+        if val <= 0.0:
+            crashes.append(db.t(rname).split(" (")[0])
+    return crashes
+
+
 def evaluate_glades_and_relics(
     snap: SettlementSnapshot,
     db: GameDB,
 ) -> DecisionRecommendation | None:
     h_info = hostility_level_info(snap)
+    mods = prestige_modifiers(snap.prestige)
+    storm_dur = snap.storm_duration if snap.storm_duration > 0 else 120.0 * mods["storm_duration_mult"]
+    is_sealed = bool(snap.seal and snap.seal.is_sealed_biome)
+    rep_mult = 0.35 if is_sealed else 1.0
     options: list[dict[str, Any]] = []
 
-    # 1. Glade opening timing advisor
-    # Optimal glade opening window: late Storm (time_till_next <= 45s) or Drizzle (season == 0)
+    has_urgent_relic = False
+
+    # 1. Analyze every discovered unresolved glade event / relic
+    for rel in snap.active_relics:
+        if not rel.seen or rel.investigation_finished:
+            continue
+        rel_label = rel.display_name or db.t(rel.model)
+        max_w = max(1, int(rel.max_workers or 2))
+
+        if rel.investigation_started:
+            work_need = float(rel.expected_work_time_left or 0.0)
+            if work_need <= 0.0 and rel.full_work_time > 0.0:
+                work_need = max(0.0, (1.0 - float(rel.work_progress or 0.0)) * float(rel.full_work_time))
+        else:
+            dec_times = [float(d.get("workingTime") or 0.0) for d in (rel.decisions or []) if float(d.get("workingTime") or 0.0) > 0.0]
+            work_need = float(rel.work_time_max_workers or 0.0) or (min(dec_times) if dec_times else float(rel.full_work_time or 0.0))
+            if work_need <= 0.0:
+                work_need = 90.0 * (1.5 if snap.prestige >= 9 else 1.0)
+
+        t_left = float(rel.next_effect_time_left)
+        buffer_sec = (t_left - work_need) if t_left >= 0.0 else None
+
+        if t_left >= 0.0:
+            if (buffer_sec is not None and buffer_sec <= 35.0) or t_left <= 95.0:
+                urgency = "CRITICAL"
+            elif (buffer_sec is not None and buffer_sec <= 130.0) or t_left <= 190.0:
+                urgency = "URGENT"
+            elif buffer_sec is not None and buffer_sec <= 300.0:
+                urgency = "MODERATE"
+            else:
+                urgency = "SAFE"
+        else:
+            urgency = "SAFE"
+
+        if urgency in ("CRITICAL", "URGENT"):
+            has_urgent_relic = True
+
+        threat_imp = parse_effect_impacts(rel.threat_effects)
+        threat_str = " / ".join(threat_imp["tags"]) if threat_imp["tags"] else ("持续惩罚" if rel.is_continuous else "爆发惩罚")
+
+        scored_decs: list[dict[str, Any]] = []
+        for d_idx, dec in enumerate(rel.decisions or []):
+            if rel.investigation_started and rel.decision_index >= 0 and d_idx != rel.decision_index:
+                continue
+            dec_wt = float(dec.get("workingTime") or work_need or 60.0)
+            # Goods availability & best slot path
+            missing: dict[str, int] = {}
+            goods_txt: list[str] = []
+            for slot in dec.get("requiredGoods") or []:
+                if not slot:
+                    continue
+                best_alt = min(
+                    slot,
+                    key=lambda a: (max(0, int(a.get("amount", 0)) - int(snap.goods.get(str(a.get("good", "")), 0))), int(a.get("amount", 0))),
+                )
+                gn = str(best_alt.get("good", ""))
+                amt = int(best_alt.get("amount", 0))
+                have = int(snap.goods.get(gn, 0))
+                miss = max(0, amt - have)
+                if miss > 0:
+                    missing[gn] = missing.get(gn, 0) + miss
+                goods_txt.append(f"{db.t(gn).split(' (')[0]}×{amt}(有{have})")
+
+            deb_imp = parse_effect_impacts(dec.get("workingEffects") or [])
+            overlaps_storm = (snap.season == 2) or (snap.season == 1 and dec_wt > float(snap.time_till_next_season or 0.0))
+            crash_species: list[str] = []
+            if (not rel.investigation_started) and overlaps_storm and (
+                deb_imp["global_resolve_delta"] < 0 or deb_imp["hostility_delta"] > 0 or deb_imp["race_resolve_deltas"]
+            ):
+                crash_species = _simulate_storm_with_debuff(snap, db, deb_imp)
+
+            can_wait_drizzle = (snap.season == 1) and (
+                t_left < 0.0 or t_left > float(snap.time_till_next_season or 0.0) + storm_dur + dec_wt + 20.0
+            )
+
+            # Reward valuation
+            rew_val = 0.0
+            rew_tags: list[str] = []
+            for reff in dec.get("rewards") or []:
+                rtxt = f"{reff.get('id', '')} {reff.get('displayName', '')} {reff.get('description', '')}".lower()
+                lbl = str(reff.get("displayName") or reff.get("id") or "")
+                if lbl:
+                    rew_tags.append(lbl)
+                if "reputation" in rtxt or "声望" in rtxt:
+                    rew_val += 7.0 * rep_mult
+                elif any(k in rtxt for k in ("tool", "amber", "part", "工具", "琥珀", "零件")):
+                    rew_val += 4.0
+                else:
+                    rew_val += 2.2
+
+            miss_sum = sum(missing.values())
+            sc = (6.0 if not missing else -min(12.0, miss_sum * 1.1)) + rew_val
+            if crash_species:
+                sc -= 14.0
+            elif deb_imp["tags"] and overlaps_storm:
+                sc -= 3.5
+            if deb_imp["villager_risk"]:
+                sc -= 4.0
+            if deb_imp["blight_risk"]:
+                sc -= 2.0
+
+            scored_decs.append({
+                "index": d_idx,
+                "label": str(dec.get("label") or f"方案#{d_idx + 1}"),
+                "score": round(sc, 2),
+                "working_time": round(dec_wt, 0),
+                "missing": missing,
+                "goods_txt": goods_txt,
+                "debuff_impacts": deb_imp,
+                "overlaps_storm": overlaps_storm,
+                "crash_species": crash_species,
+                "can_wait_drizzle": can_wait_drizzle,
+                "rewards_txt": rew_tags[:3],
+            })
+
+        scored_decs.sort(key=lambda x: -x["score"])
+        best_dec = scored_decs[0] if scored_decs else None
+
+        base_urg = {"CRITICAL": 36.0, "URGENT": 28.0, "MODERATE": 19.0, "SAFE": 12.0}[urgency]
+        rel_score = base_urg + (4.0 if not rel.investigation_started else 0.0)
+        if urgency in ("CRITICAL", "URGENT") and rel.assigned_workers < max_w:
+            rel_score += 3.5
+        wait_advised = bool(
+            not rel.investigation_started
+            and best_dec
+            and best_dec["crash_species"]
+            and best_dec["can_wait_drizzle"]
+            and urgency not in ("CRITICAL", "URGENT")
+        )
+        if wait_advised:
+            rel_score -= 5.0
+
+        reasons: list[str] = []
+        if t_left >= 0.0:
+            buf_str = f"缓冲 {buffer_sec:.0f}s" if buffer_sec is not None else ""
+            reasons.append(f"[{urgency}] 距惩罚爆发 {t_left:.0f}s · 预计耗时 {work_need:.0f}s ({buf_str}) · 威胁: {threat_str}")
+        else:
+            reasons.append(f"无爆发倒计时 · 预计处理耗时 {work_need:.0f}s（{'已开工 ' + str(int(rel.work_progress * 100)) + '%' if rel.investigation_started else '尚未开工'}）")
+
+        if best_dec:
+            opt_line = f"推荐方案【{best_dec['label']}】"
+            if best_dec["goods_txt"]:
+                opt_line += f" · 所需: {', '.join(best_dec['goods_txt'])}"
+            if best_dec["rewards_txt"]:
+                opt_line += f" · 奖励: {', '.join(best_dec['rewards_txt'])}"
+            reasons.append(opt_line)
+
+            dtags = best_dec["debuff_impacts"]["tags"]
+            if dtags:
+                if wait_advised:
+                    reasons.append(
+                        f"⏳ 警告：处理期间临时减益（{'、'.join(dtags)}）跨越风暴将导致 {'、'.join(best_dec['crash_species'])} 离村！爆发计时充裕，请等雨季再开工！"
+                    )
+                elif best_dec["crash_species"] and not rel.investigation_started:
+                    reasons.append(
+                        f"🚨 高危冲突：倒计时紧迫但临时减益（{'、'.join(dtags)}）会拖垮 {'、'.join(best_dec['crash_species'])}，需立刻开工并撤木工/偏袒/献祭兜底！"
+                    )
+                elif rel.investigation_started:
+                    reasons.append(f"⚠️ 当前生效临时减益: {'、'.join(dtags)}（还需约 {work_need:.0f}s 解除）")
+                else:
+                    reasons.append(f"临时工作减益: {'、'.join(dtags)}")
+
+        if urgency in ("CRITICAL", "URGENT") and rel.assigned_workers < max_w:
+            reasons.append(f"👉 建议立刻派满 {max_w} 名侦察员（当前 {rel.assigned_workers}/{max_w}）抢在爆发前完成！")
+
+        urg_badge = "🚨" if urgency == "CRITICAL" else ("⚠️" if urgency == "URGENT" else "▪")
+        options.append({
+            "id": f"relic:{rel.id}",
+            "label": f"{urg_badge} {rel_label} (进度 {rel.work_progress*100:.0f}%)",
+            "score": round(rel_score, 2),
+            "urgency": urgency,
+            "buffer_sec": round(buffer_sec, 1) if buffer_sec is not None else None,
+            "next_effect_time_left": round(t_left, 1),
+            "work_needed_sec": round(work_need, 1),
+            "assigned_workers": rel.assigned_workers,
+            "max_workers": max_w,
+            "investigation_started": rel.investigation_started,
+            "working_debuff_tags": best_dec["debuff_impacts"]["tags"] if best_dec else [],
+            "storm_crash_species": best_dec["crash_species"] if best_dec else [],
+            "can_wait_for_drizzle": best_dec["can_wait_drizzle"] if best_dec else False,
+            "wait_advised": wait_advised,
+            "best_decision_label": best_dec["label"] if best_dec else "",
+            "missing_goods": best_dec["missing"] if best_dec else {},
+            "threat_desc": threat_str,
+            "reasons": reasons[:4],
+        })
+
+    # 2. Glade opening timing advisor
     if snap.season == 0:
         timing_ok = True
         timing_msg = "当前为雨季（最佳开地窗口），开危险空地后有完整晴季处理事件。"
@@ -1000,30 +1233,21 @@ def evaluate_glades_and_relics(
     safe_host = headroom > dang_cost
 
     glade_score = (12.0 if timing_ok else 2.0) + (4.0 if safe_host else -4.0) + (2.0 if p19_ok else -6.0)
+    glade_reasons = [
+        timing_msg,
+        f"开危险空地约 +{dang_cost} 敌意（距下一级还有 {headroom} 点缓冲）",
+        "P19+ 需预留 6 琥珀开地税" if snap.prestige >= 19 else "随身备好 15+ 工具/琥珀/燃料再破雾",
+    ]
+    if has_urgent_relic:
+        glade_score -= 6.0
+        glade_reasons.insert(0, "⚠️ 场上尚有紧急/高危事件未解完，建议优先解决后再开新空地！")
+
     options.append({
         "id": "open_dangerous_glade",
         "label": "开荒策略：优先【危险空地】(避开小空地)",
         "score": round(glade_score, 2),
-        "reasons": [
-            timing_msg,
-            f"开危险空地约 +{dang_cost} 敌意（距下一级还有 {headroom} 点缓冲）",
-            "P19+ 需预留 6 琥珀开地税" if snap.prestige >= 19 else "随身备好 15+ 工具/琥珀/燃料再破雾",
-        ],
+        "reasons": glade_reasons[:4],
     })
-
-    # 2. Active unresolved relics
-    for rel in snap.active_relics:
-        if rel.investigation_finished:
-            continue
-        options.append({
-            "id": f"relic:{rel.id}",
-            "label": f"待处理事件: {db.t(rel.model)} (进度 {rel.work_progress*100:.0f}%)",
-            "score": 18.0 if not rel.investigation_started else 10.0,
-            "reasons": [
-                "尚未指派侦察员处理，建议立即指派2名工人避免惩罚爆发！" if not rel.investigation_started else "正在处理中",
-                "优先对比左/右选项：缺声望选拿声望/工具开箱，缺经济选资源奖励。",
-            ],
-        })
 
     options.sort(key=lambda x: -x["score"])
     return DecisionRecommendation(
@@ -1032,6 +1256,165 @@ def evaluate_glades_and_relics(
         best_option=options[0]["label"],
         action_summary=options[0]["reasons"][0],
         options=options,
+    )
+
+
+def _score_seal_option(
+    opt: dict[str, Any],
+    snap: SettlementSnapshot,
+    db: GameDB,
+) -> tuple[float, list[str]]:
+    """Score one of the 3 options inside the active Seal stage."""
+    name = str(opt.get("name") or opt.get("orderModel") or "封印任务选项")
+    if opt.get("completed"):
+        return -50.0, ["已完成此阶段任务"]
+    if opt.get("canComplete"):
+        return 42.0, ["✅ 所有目标均已达标！立即在古老封印面板点击完成交付，推进下一阶段！"]
+
+    objs = opt.get("objectives") or []
+    amber = snap.goods.get("[Valuable] Amber", 0)
+    tools = snap.goods.get("[Tools] Simple Tools", 0) + snap.goods.get("[Tools] Infused Tools", 0)
+    tablets = snap.goods.get("[Valuable] Ancient Tablet", 0)
+    cysts = snap.blight.active_cysts
+    pipes = snap.goods.get("[Mat Processed] Pipes", 0)
+
+    ratios: list[float] = []
+    fease_bonus = 0.0
+    notes: list[str] = []
+
+    for o in objs:
+        otxt = f"{o.get('text', '')} {o.get('amountText', '')}"
+        low = otxt.lower()
+        if o.get("completed"):
+            ratios.append(1.0)
+            notes.append(f"✔ {o.get('text', '')}")
+            continue
+
+        m = re.search(r"(\d+(?:\.\d+)?)\s*/\s*(\d+(?:\.\d+)?)", otxt)
+        ratio = 0.0
+        if m and float(m.group(2)) > 0:
+            ratio = min(1.0, float(m.group(1)) / float(m.group(2)))
+        ratios.append(ratio)
+
+        # Heuristic feasibility bonuses matching village assets
+        if "amber" in low or "琥珀" in low or "trade" in low or "商路" in low:
+            fease_bonus += 3.5 if (amber >= 20 or len(snap.trade_routes) >= 2) else 1.2
+        elif "tablet" in low or "古碑" in low or "tool" in low or "工具" in low or "cache" in low or "货箱" in low:
+            fease_bonus += 3.0 if (tools >= 10 or tablets >= 3) else 0.8
+        elif "water" in low or "rain" in low or "雨水" in low or "雨朋克" in low:
+            fease_bonus += 3.0 if pipes >= 4 else 1.0
+        elif "resolve" in low or "满意度" in low or "reputation" in low or "声望" in low:
+            fease_bonus += 2.5 if snap.total_population >= 18 else 1.0
+        elif "cyst" in low or "blight" in low or "囊肿" in low or "净化" in low:
+            fease_bonus += 2.0 if cysts >= 5 else -1.5
+        elif "forbidden" in low or "禁忌" in low:
+            fease_bonus -= 2.0
+        else:
+            fease_bonus += 1.0
+
+        amt_s = f" ({o.get('amountText')})" if o.get("amountText") else ""
+        notes.append(f"□ {o.get('text', '') or name}{amt_s}")
+
+    avg_ratio = sum(ratios) / len(ratios) if ratios else 0.0
+    score = round(10.0 + avg_ratio * 16.0 + fease_bonus, 2)
+    if not notes and opt.get("description"):
+        notes.append(str(opt["description"]))
+    return score, notes[:4]
+
+
+def evaluate_seal_quest(
+    snap: SettlementSnapshot,
+    db: GameDB,
+    lp_base: dict[str, Any],
+) -> DecisionRecommendation | None:
+    """Evaluate Sealed Forest continuous 4-stage quest chain and active plagues."""
+    seal = snap.seal
+    if seal is None or not seal.is_sealed_biome:
+        return None
+
+    cur_p = seal.current_plague or {}
+    next_p = seal.next_plague or {}
+    plague_str = ""
+    if cur_p.get("displayName") or cur_p.get("description"):
+        plague_str = f"当前风暴瘟疫: {cur_p.get('displayName', '')} — {cur_p.get('description', '')}"
+    elif next_p.get("displayName") or next_p.get("description"):
+        plague_str = f"下季风暴瘟疫预告: {next_p.get('displayName', '')} — {next_p.get('description', '')}"
+
+    if seal.is_seal_completed:
+        return DecisionRecommendation(
+            category="seal",
+            title="🔮 古老封印连续任务链 (4/4 已完成)",
+            best_option="✅ 古老封印已重铸！完成终局结算获胜",
+            action_summary="全部 4 阶段封印任务已完成！",
+            options=[{
+                "id": "seal_done",
+                "label": "✅ 4/4 古老封印已修复完成",
+                "score": 50.0,
+                "reasons": ["点击完成封印面板或等待胜利结算！"],
+            }],
+        )
+
+    if not seal.seal_found:
+        reasons = [
+            "封印地图中声望条仅解锁蓝图与降焦躁，真正获胜必须找到并修复【古老封印】！",
+            "沿【引导石 (Guiding Stone)】或灯塔指引方向直开危险/禁忌空地寻找封印。",
+        ]
+        if plague_str:
+            reasons.append(plague_str)
+        return DecisionRecommendation(
+            category="seal",
+            title=f"🔮 古老封印任务链 (尚未找到 · 0/{seal.total_stages} 阶段)",
+            best_option="🧭 沿引导石方向破雾直奔古老封印",
+            action_summary="封印关核心目标：沿引导石指引直奔古老封印，切勿在原地空刷声望！",
+            options=[{
+                "id": "find_seal",
+                "label": "🧭 沿引导石追踪并开启古老封印空地",
+                "score": 28.0,
+                "reasons": reasons,
+            }],
+        )
+
+    idx = max(0, min(seal.active_stage_index, max(0, len(seal.stages) - 1)))
+    stage = seal.stages[idx] if seal.stages else {}
+    scored_opts: list[dict[str, Any]] = []
+    for opt in stage.get("options") or []:
+        sc, notes = _score_seal_option(opt, snap, db)
+        if plague_str:
+            notes.append(plague_str)
+        scored_opts.append({
+            "id": str(opt.get("orderModel") or f"seal_s{idx}_p{opt.get('partIndex', 0)}"),
+            "label": f"[阶段 {idx + 1}/{seal.total_stages}] {opt.get('name') or '封印分支'}",
+            "score": sc,
+            "can_complete": bool(opt.get("canComplete", False)),
+            "reasons": notes,
+        })
+
+    if not scored_opts:
+        scored_opts.append({
+            "id": f"seal_stage_{idx + 1}",
+            "label": f"🔮 正在推进第 {idx + 1}/{seal.total_stages} 阶段封印（请点击封印面板查看具体 3 选 1 指标）",
+            "score": 22.0,
+            "can_complete": False,
+            "reasons": [
+                "（当前处于存档回退或简化数据模式，重连实时插件 v1.3.0 可读取全部 3 条分支实时进度）",
+                plague_str or "优先选择与当前流派/库存在手物资契合的分支，三选一完成任一即可进入下一阶段。",
+            ],
+        })
+
+    scored_opts.sort(key=lambda x: -x["score"])
+    best = scored_opts[0]
+    summary = (
+        f"✅ 第 {idx + 1}/{seal.total_stages} 阶段封印已可交付！立即点击完成【{best['label']}】！"
+        if best.get("can_complete")
+        else f"当前第 {idx + 1}/{seal.total_stages} 阶段（已完成 {seal.completed_stages}/{seal.total_stages}）：优先推进 {best['label']}"
+    )
+    return DecisionRecommendation(
+        category="seal",
+        title=f"🔮 古老封印连续任务链 ({seal.completed_stages}/{seal.total_stages} 阶段)",
+        best_option=best["label"],
+        action_summary=summary,
+        options=scored_opts,
+        meta={"stage": idx + 1, "completed_stages": seal.completed_stages, "total_stages": seal.total_stages},
     )
 
 

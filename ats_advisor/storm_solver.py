@@ -5,6 +5,7 @@ from typing import Any
 
 from ats_advisor.game_db import GameDB
 from ats_advisor.mechanics import (
+    active_relic_working_debuffs,
     food_runway_seconds,
     hostility_level_info,
     project_species_resolve,
@@ -23,6 +24,7 @@ def solve_storm_and_micro(
     cur_lvl = h_info["level"]
     wc_assigned = h_info["woodcutters_assigned"]
     per_wc = max(1.0, h_info["effective_pts_per_woodcutter"])
+    active_debuffs = active_relic_working_debuffs(snap)
 
     # 1. Evaluate all discrete (woodcutter_pullback, favor_race) combinations for Storm safety
     favor_candidates: list[str | None] = [None] + [
@@ -237,6 +239,15 @@ def solve_storm_and_micro(
             if len(b.engines) >= 2 and b.engines[1] == 0:
                 rainpunk_advice.append(f"{db.t(b.model)} 已开启雨朋克且有工人，可考虑在冲刺声望时微调右侧水泵提供 +5 满意度（注意疫腐囊肿）。")
 
+    # Note: active event debuffs already reflect in snap.hostility/target_resolve;
+    # record if an active working debuff will expire cleanly before Storm starts.
+    if best_storm_plan is not None:
+        clearing = [e for e in active_debuffs["active_list"] if e.get("clears_before_storm")]
+        best_storm_plan["clears_before_storm_relief"] = [
+            {"label": e["label"], "time_left_sec": e["time_left_sec"], "tags": e["impacts"]["tags"]}
+            for e in clearing
+        ]
+
     return {
         "hostility": h_info,
         "storm_plan": best_storm_plan,
@@ -245,5 +256,6 @@ def solve_storm_and_micro(
         "consumption_advice": consumption_advice[:10],
         "resolve_push_opportunities": sorted(push_candidates, key=lambda x: -x["push_rpm"]),
         "rainpunk_advice": rainpunk_advice,
+        "active_event_debuffs": active_debuffs,
         "rep_remaining": round(rep_needed, 2),
     }

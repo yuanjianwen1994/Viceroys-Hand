@@ -22,6 +22,7 @@ from ats_advisor.models import (
     NewcomerGroup,
     OrderInfo,
     RelicInfo,
+    SealInfo,
     SettlementSnapshot,
     SpeciesState,
     TraderVisitState,
@@ -83,6 +84,7 @@ def _http_get_json(url: str, timeout: float = 0.35) -> dict[str, Any] | None:
 def _parse_buildings_from_dict(
     bstate: dict[str, Any],
     goods_map: dict[str, int],
+    game_time: float = 0.0,
 ) -> tuple[list[BuildingInstance], list[int], float, list[RelicInfo]]:
     instances: list[BuildingInstance] = []
     hub_levels: list[int] = []
@@ -160,6 +162,15 @@ def _parse_buildings_from_dict(
     for r in bstate.get("relics") or []:
         if not isinstance(r, dict):
             continue
+        workers_arr = r.get("workers") or []
+        next_chg = float(r.get("nextDynamicEffectChange", 0.0) or 0.0)
+        has_dyn = next_chg > 0.0
+        if has_dyn and game_time > 0.0 and next_chg > game_time:
+            next_left = next_chg - game_time
+        elif has_dyn and next_chg > 0.0 and game_time == 0.0:
+            next_left = next_chg
+        else:
+            next_left = -1.0
         ri = RelicInfo(
             id=int(r.get("id", 0)),
             model=str(r.get("model", "")),
@@ -168,10 +179,145 @@ def _parse_buildings_from_dict(
             investigation_finished=bool(r.get("investigationFinished", False)),
             work_progress=float(r.get("workProgress", 0.0)),
             decision_index=int(r.get("decisionIndex", -1)),
+            assigned_workers=count_workers(workers_arr),
+            max_workers=len(workers_arr) if isinstance(workers_arr, list) and len(workers_arr) > 0 else 2,
+            has_dynamic_effects=has_dyn,
+            next_effect_time_left=next_left,
+            current_dynamic_effect=int(r.get("currentDynamicEffect", -1)),
         )
         active_relics.append(ri)
 
     return instances, hub_levels, burning_left, active_relics
+
+
+def _parse_live_relics(raw_relics: Any) -> list[RelicInfo]:
+    out: list[RelicInfo] = []
+    if not isinstance(raw_relics, list):
+        return out
+    for r in raw_relics:
+        if not isinstance(r, dict):
+            continue
+        out.append(
+            RelicInfo(
+                id=int(r.get("id", 0)),
+                model=str(r.get("model", "")),
+                seen=True,
+                investigation_started=bool(r.get("investigationStarted", False)),
+                investigation_finished=bool(r.get("investigationFinished", False)),
+                work_progress=float(r.get("workProgress", 0.0)),
+                decision_index=int(r.get("decisionIndex", -1)),
+                display_name=str(r.get("displayName", "")),
+                danger_level=int(r.get("dangerLevel", 0)),
+                is_dangerous=bool(r.get("isDangerous", False)),
+                is_negative=bool(r.get("isNegative", False)),
+                is_continuous=bool(r.get("isContinuous", False)),
+                has_dynamic_effects=bool(r.get("hasDynamicEffects", False)),
+                assigned_workers=int(r.get("assignedWorkers", 0)),
+                max_workers=max(1, int(r.get("maxWorkers", 2) or 2)),
+                all_goods_delivered=bool(r.get("allGoodsDelivered", True)),
+                full_work_time=float(r.get("fullWorkTime", 0.0)),
+                expected_work_time_left=float(r.get("expectedWorkTimeLeft", 0.0)),
+                work_time_max_workers=float(r.get("workTimeMaxWorkers", 0.0)),
+                next_effect_time_left=float(r.get("nextEffectTimeLeft", -1.0)),
+                current_dynamic_effect=int(r.get("currentDynamicEffect", -1)),
+                threat_effects=list(r.get("threatEffects") or []),
+                decisions=list(r.get("decisions") or []),
+            )
+        )
+    return out
+
+
+def _parse_seal_from_save(
+    s: dict[str, Any],
+    bstate: dict[str, Any],
+    biome: str,
+    db: GameDB,
+) -> SealInfo | None:
+    seal_game = s.get("sealGame") or {}
+    seals = bstate.get("seals") or []
+    is_sealed = ("sealed" in (biome or "").lower()) or bool(seals) or bool(seal_game.get("currentEffect") or seal_game.get("nextEffect"))
+    if not is_sealed:
+        return None
+
+    def _eff_dict(eid: str) -> dict[str, Any]:
+        if not eid:
+            return {}
+        em = db.get_effect(eid)
+        return {
+            "id": eid,
+            "displayName": em.get("zh") or em.get("en") or eid,
+            "description": em.get("desc_zh") or em.get("desc_en") or "",
+            "isPositive": False,
+        }
+
+    stages: list[dict[str, Any]] = []
+    completed_stages = 0
+    seal_found = False
+    is_completed = False
+    if seals and isinstance(seals[0], dict):
+        st0 = seals[0]
+        kits = st0.get("kits") or []
+        for ki, k in enumerate(kits):
+            if not isinstance(k, dict):
+                continue
+            comp_idx = int(k.get("completedIndex", -1))
+            k_comp = comp_idx >= 0
+            if k_comp:
+                completed_stages += 1
+            opts: list[dict[str, Any]] = []
+            for pi, o in enumerate(k.get("orders") or []):
+                if not isinstance(o, dict):
+                    continue
+                if o.get("seen") or o.get("started") or o.get("completed"):
+                    seal_found = True
+                opts.append({
+                    "partIndex": pi,
+                    "name": db.t(str(o.get("model", ""))),
+                    "description": "",
+                    "orderModel": str(o.get("model", "")),
+                    "completed": bool(o.get("completed", False)),
+                    "canComplete": False,
+                    "objectives": [],
+                })
+            stages.append({
+                "stageIndex": ki,
+                "completed": k_comp,
+                "completedPartIndex": comp_idx,
+                "reward": {},
+                "options": opts,
+            })
+        if kits and completed_stages >= len(kits):
+            is_completed = True
+
+    total_stages = len(stages) if stages else 4
+    active_idx = min(completed_stages, max(0, total_stages - 1))
+    return SealInfo(
+        is_sealed_biome=True,
+        is_seal_completed=is_completed,
+        seal_found=seal_found,
+        active_stage_index=active_idx,
+        total_stages=total_stages,
+        completed_stages=completed_stages,
+        current_plague=_eff_dict(str(seal_game.get("currentEffect") or "")),
+        next_plague=_eff_dict(str(seal_game.get("nextEffect") or "")),
+        stages=stages,
+    )
+
+
+def _parse_live_seal(raw_seal: Any) -> SealInfo | None:
+    if not isinstance(raw_seal, dict) or not raw_seal.get("isSealedBiome"):
+        return None
+    return SealInfo(
+        is_sealed_biome=True,
+        is_seal_completed=bool(raw_seal.get("isSealCompleted", False)),
+        seal_found=bool(raw_seal.get("sealFound", False)),
+        active_stage_index=int(raw_seal.get("activeStageIndex", 0)),
+        total_stages=max(1, int(raw_seal.get("totalStages", 4) or 4)),
+        completed_stages=int(raw_seal.get("completedStages", 0)),
+        current_plague=dict(raw_seal.get("currentPlague") or {}),
+        next_plague=dict(raw_seal.get("nextPlague") or {}),
+        stages=list(raw_seal.get("stages") or []),
+    )
 
 
 def parse_save_dict(
@@ -222,7 +368,9 @@ def parse_save_dict(
 
     # Buildings
     bstate = s.get("buildings") or {}
-    instances, hub_levels, burning_left, active_relics = _parse_buildings_from_dict(bstate, goods_map)
+    gtime_val = float(eng.get("time", 0.0))
+    instances, hub_levels, burning_left, active_relics = _parse_buildings_from_dict(bstate, goods_map, game_time=gtime_val)
+    seal_info = _parse_seal_from_save(s, bstate, str(cond.get("biomeName", "")), db)
     total_active_cysts = 0
     hearth_corruption = 0.0
     for bcat in ("houses", "workshops", "storages", "institutions", "farms", "mines", "rainCatchers", "blightPosts"):
@@ -503,6 +651,7 @@ def parse_save_dict(
         hub_levels=hub_levels,
         hearth_burning_time_left=burning_left,
         embarkation=embark,
+        seal=seal_info,
     )
 
 
@@ -556,7 +705,13 @@ def parse_live_dto(dto: dict[str, Any], db: GameDB, meta: dict[str, Any] | None 
     )
 
     bstate = dto.get("buildings") or {}
-    instances, hub_levels, burning_left, active_relics = _parse_buildings_from_dict(bstate, goods_map)
+    cal_gtime = float(cal.get("gameTime", 0.0))
+    instances, hub_levels, burning_left, active_relics = _parse_buildings_from_dict(bstate, goods_map, game_time=cal_gtime)
+    if isinstance(dto.get("liveRelics"), list):
+        active_relics = _parse_live_relics(dto.get("liveRelics"))
+    seal_info = _parse_live_seal(dto.get("seal"))
+    if seal_info is None and "sealed" in str(cond.get("biomeName", "")).lower():
+        seal_info = SealInfo(is_sealed_biome=True)
     hearth_corruption = max([float(b.extra.get("corruption", 0.0)) for b in instances if b.category == "hearth"], default=0.0)
 
     blight = BlightState(
@@ -737,6 +892,7 @@ def parse_live_dto(dto: dict[str, Any], db: GameDB, meta: dict[str, Any] | None 
         hub_levels=hub_levels,
         hearth_burning_time_left=burning_left,
         embarkation=parse_embarkation(meta, db) if meta else None,
+        seal=seal_info,
     )
 
 

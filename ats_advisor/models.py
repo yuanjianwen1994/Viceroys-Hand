@@ -131,6 +131,35 @@ class RelicInfo:
     investigation_finished: bool = False
     work_progress: float = 0.0
     decision_index: int = -1
+    display_name: str = ""
+    danger_level: int = 0
+    is_dangerous: bool = False
+    is_negative: bool = False
+    is_continuous: bool = False
+    has_dynamic_effects: bool = False
+    assigned_workers: int = 0
+    max_workers: int = 2
+    all_goods_delivered: bool = True
+    full_work_time: float = 0.0
+    expected_work_time_left: float = 0.0
+    work_time_max_workers: float = 0.0
+    next_effect_time_left: float = -1.0
+    current_dynamic_effect: int = -1
+    threat_effects: list[dict[str, Any]] = field(default_factory=list)
+    decisions: list[dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass
+class SealInfo:
+    is_sealed_biome: bool = False
+    is_seal_completed: bool = False
+    seal_found: bool = False
+    active_stage_index: int = 0
+    total_stages: int = 4
+    completed_stages: int = 0
+    current_plague: dict[str, Any] = field(default_factory=dict)
+    next_plague: dict[str, Any] = field(default_factory=dict)
+    stages: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -209,6 +238,7 @@ class SettlementSnapshot:
     hub_levels: list[int] = field(default_factory=list)
     hearth_burning_time_left: float = 0.0
     embarkation: EmbarkationState | None = None
+    seal: SealInfo | None = None
 
     @property
     def total_population(self) -> int:

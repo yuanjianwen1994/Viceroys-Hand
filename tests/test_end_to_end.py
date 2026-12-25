@@ -213,28 +213,61 @@ def test_quiet_server_ignores_connection_aborted(monkeypatch) -> None:
         srv.server_close()
 
 
-def test_qt_main_window_renders_payloads(monkeypatch) -> None:
-    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtWidgets import QApplication
-    from ats_advisor.qt_app import MainWindow, format_status_badge
+def test_desktop_api_and_status_badge(tmp_path: pathlib.Path, monkeypatch) -> None:
+    from ats_advisor.desktop_app import DesktopApi, format_status_badge
 
-    app = QApplication.instance() or QApplication([])
-    cfg = AdvisorConfig()
+    cfg = AdvisorConfig(game_dir=tmp_path)
     hub = AdvisorStateHub(cfg)
     payload = hub.refresh_once()
 
-    win = MainWindow(hub=hub, local_url="http://127.0.0.1:8765", lan_urls=["192.168.1.10"])
-    try:
-        assert "风暴之城-总督之手" in win.windowTitle()
-        menu_payload = copy.deepcopy(payload)
-        menu_payload["report"]["source"] = "live_menu_preview"
-        menu_payload["bridge"]["bridgeOutdated"] = False
-        txt, is_live, is_warn = format_status_badge(menu_payload)
-        assert is_live is True
-        assert is_warn is False
-        assert "插件待重启更新" not in txt
-        win.update_from_payload(menu_payload)
-        assert "插件待重启更新" not in win.lbl_status.text()
-        app.processEvents()
-    finally:
-        win.close()
+    menu_payload = copy.deepcopy(payload)
+    menu_payload["report"]["source"] = "live_menu_preview"
+    menu_payload["bridge"]["bridgeOutdated"] = False
+    txt, is_live, is_warn = format_status_badge(menu_payload)
+    assert is_live is True
+    assert is_warn is False
+    assert "插件待重启更新" not in txt
+
+    class FakeWin:
+        def __init__(self) -> None:
+            self.width = 1320
+            self.height = 860
+            self.on_top = False
+            self.resized: list[tuple[int, int]] = []
+
+        def resize(self, w: int, h: int) -> None:
+            self.width, self.height = w, h
+            self.resized.append((w, h))
+
+        def create_file_dialog(self, *args, **kwargs):
+            return [str(tmp_path / "good_game")]
+
+    api = DesktopApi(hub=hub, local_url="http://127.0.0.1:8765", lan_urls=["192.168.1.10"])
+    fake_win = FakeWin()
+    api.attach_window(fake_win)
+
+    info = api.get_desktop_info()
+    assert info["is_desktop"] is True
+    assert info["lan_urls"] == ["http://192.168.1.10:8765"]
+
+    assert api.set_on_top(True)["on_top"] is True
+    assert fake_win.on_top is True
+    assert api.set_compact(True)["compact"] is True
+    assert fake_win.resized[-1] == (440, 680)
+    assert api.set_compact(False)["compact"] is False
+    assert fake_win.resized[-1] == (1320, 860)
+
+    assert api.open_external("javascript:alert(1)")["ok"] is False
+
+    # Missing Against the Storm.exe fails cleanly
+    res_bad = api.choose_game_dir()
+    assert res_bad["ok"] is False
+
+    # Valid game folder updates hub.config.game_dir
+    good_dir = tmp_path / "good_game"
+    good_dir.mkdir()
+    (good_dir / "Against the Storm.exe").write_bytes(b"MZ")
+    monkeypatch.setattr("ats_advisor.desktop_app.save_user_settings", lambda *a, **kw: None)
+    res_ok = api.choose_game_dir()
+    assert res_ok["ok"] is True
+    assert hub.config.game_dir == good_dir

@@ -1,7 +1,7 @@
 # 风暴之城-总督之手 (Viceroy's Hand)
 
 面向《风暴之城》（Against the Storm `v1.11.5R`）的**严格只读实时状态解析与数学优化决策辅助系统**。  
-提供零 Python 依赖的独立 Windows 桌面客户端（Qt 6 / PySide6）、置顶精简悬浮窗以及支持局域网副屏的实时网页控制台。
+提供零 Python 依赖的独立 Windows 桌面客户端（原生 **Edge WebView2** 桌面窗体，直接复用与局域网副屏完全一致的高可读性网页排版与暴风暖炉视觉设计，支持置顶、精简悬浮与插件一键装卸）。
 
 > **设计红线 — 严格只读（Read-Only）**：绝不修改游戏存档或游戏进程内的任何数值、资源、声望与规则；只做“读取状态 + 数学规划求解 + 操作建议展示”。
 >
@@ -17,7 +17,7 @@ flowchart LR
     Save["Save.save / MetaSave.save<br/>(LocalLow 自动监听)"] --> Telemetry["TelemetryManager<br/>四态遥测状态机"]
     Bridge -->|"/api/health, /api/state, /api/db"| Telemetry
     Telemetry -->|"SettlementSnapshot"| Engine["AdvisorEngine 核心求解管线<br/>机制建模 · HiGHS LP · 风暴组合 · 评分器"]
-    Engine --> Qt["PySide6 (Qt 6) 桌面主界面<br/>置顶悬浮 / 一键装卸插件"]
+    Engine --> Desktop["Edge WebView2 统一桌面端<br/>同款排版 / 置顶悬浮 / 一键装卸插件"]
     Engine --> Web["QuietThreadingHTTPServer<br/>0.0.0.0:8765 局域网副屏"]
 ```
 
@@ -160,7 +160,11 @@ J(k, r_{\text{fav}}) = -1000 \cdot N_{\text{leaving}} + 5 \cdot \min(\mathrm{Res
 - **多流派胜利路径引擎与人口里程碑规划（`v1.3.0`）**：
   - `detect_settlement_archetype` 自动识别当前战局最契合的五大主流赢法（贸易与琥珀引擎、工具开箱与事件流、满意度冲刺流、高压敌意与雨朋克牺牲流、快速指令节奏流），推荐健康扩编目标人口区间（如 22–38 人）并提示 2 级（14 人）/ 3 级（20 人）火塘降敌意门槛，同时在流民评价与复合食物消费控制中避免机械缩人或误锁已稳定量产的复合食物；
   - `evaluate_trade` 除两步前瞻出售/商路外，新增 **六大类商人买入推荐**（高 ROI 特性、工具、可助物种突破阈值的复合食物/奢侈品、当前指令/空地事件/基建缺口物资、低价优质工坊原料与紧急救灾补给）；
-  - **「暴风暖炉总督案台」视觉重构（Web 与 Qt 6 桌面版）**：随雨季/晴季/风暴切换动态氛围、含声望阈值刻度的种族满意度条、商队买卖标签与自动同步本地缓存的原版游戏图标。
+  - **「暴风暖炉总督案台」视觉重构（Web 与桌面版）**：随雨季/晴季/风暴切换动态氛围、含声望阈值刻度的种族满意度条、商队买卖标签与自动同步本地缓存的原版游戏图标。
+- **空地事件紧急度与临时工作减益 + 封印关卡连续任务链（`v1.4.0`）**：
+  - **空地事件紧急度与临时减益（Working Effects）联动**：精确比对事件惩罚爆发倒计时与剩余工时，在晴季末/风暴前模拟临时减益是否会致物种离村并给出「等雨季再开工 / 立刻开工+兜底」指令，同时为商人买入提供精确缺料；
+  - **封印关卡（Sealed Forest）4 阶段连续任务链**：自动识别封印群落、引导追踪古老封印、评估当前阶段 3 选 1 分支进度、预警风暴瘟疫并在库存与商人处保护/优先购入封印任务物资；
+  - **统一 Edge WebView2 桌面端**：原生桌面窗体直接承载网页版「暴风暖炉」布局，消除旧桌面排版拥挤问题并将单文件体积精简至 ~51 MB。
 - **其他场景**：流民暴风雪前暂缓接收提示、空地开荒最佳雨季/晴季窗口与 P19 琥珀税检查。
 
 ---
@@ -170,14 +174,14 @@ J(k, r_{\text{fav}}) = -1000 \cdot N_{\text{leaving}} + 5 \cdot \min(\mathrm{Res
 普通玩家**无需安装 Python，也无需配置任何大模型 / API**：直接前往 GitHub **Releases** 下载最新版本即可获得 100% 完整实时决策功能：
 
 1. **下载运行**：
-   - 下载单文件可执行程序 `Viceroys-Hand-v1.3.0-win64.exe`（或下载 `.zip` 解压得到中文命名的 `风暴之城-总督之手.exe`），双击启动。
+   - 下载单文件可执行程序 `Viceroys-Hand-v1.4.0-win64.exe`（或下载 `.zip` 解压得到中文命名的 `风暴之城-总督之手.exe`），双击启动。
 2. **安装只读实时插件**：
    - 程序会自动从 Steam 注册表与 `libraryfolders.vdf` 定位《风暴之城》安装目录（若为自定义路径可点击「**选择游戏目录**」）。
    - 在**未启动游戏时**点击「**一键安装实时插件**」，之后正常启动游戏；进入定居点后状态灯会变为绿色的 **`LIVE 500ms 实时直连`**。
 3. **单屏游玩 / 局域网副屏**：
-   - **单屏置顶**：点击右上角「**精简悬浮**」可切换为半置顶紧凑状态栏；也可点击「**最小化托盘**」后台常驻。
-   - **局域网副屏**：桌面端启动同时会在后台运行 `0.0.0.0:8765` 网页版，点击「**复制副屏地址**」并在平板/手机/第二台电脑浏览器中打开（首次启动时请在 Windows 防火墙弹窗允许**专用网络**访问）。
-   - 注：出于安全考虑，Doorstop 插件装卸与游戏目录修改接口（`/api/bridge/*`、`/api/game_dir`）仅限本机 `127.0.0.1` 调用。
+   - **单屏置顶**：点击右上角「**📌 置顶**」或「**🪟 精简悬浮**」可切换为紧凑置顶状态栏；点击「**⚙️ 设置与状态**」可切换游戏目录或配置可选本地 AI 接口。
+   - **局域网副屏**：桌面端启动同时会在后台运行 `0.0.0.0:8765` 网页版，点击右上角「**📋 副屏地址**」即可复制地址并在平板/手机/第二台电脑浏览器中打开（首次启动时请在 Windows 防火墙弹窗允许**专用网络**访问）。
+   - 注：出于安全考虑，Doorstop 插件装卸、游戏目录修改与 AI 接口保存仅限本机 `127.0.0.1` 调用。
 
 ---
 
@@ -194,14 +198,14 @@ J(k, r_{\text{fav}}) = -1000 \cdot N_{\text{leaving}} + 5 \cdot \min(\mathrm{Res
 │   ├── evaluators.py       # 蓝图/基石/指令/流民/商路/空地/MILP背包评估
 │   ├── advisor.py          # 统一汇总引擎与优先级预警生成
 │   ├── icons.py            # 本机图标缓存、游戏桥接抓取与暗黑奇幻矢量徽章兜底
-│   ├── qt_app.py           # PySide6 (Qt 6) 桌面界面与精简悬浮模式
+│   ├── desktop_app.py      # Edge WebView2 原生桌面壳层与置顶/精简/目录选择器桥接
 │   ├── server.py           # QuietThreadingHTTPServer (0.0.0.0:8765) + SSE
-│   └── web/index.html      # 局域网副屏响应式网页端
+│   └── web/index.html      # 桌面端与局域网副屏共享的暴风暖炉统一界面
 ├── bridge/                 # C# UnityDoorstop 只读桥接插件及构建脚本
 ├── data/                   # 已提取的 v1.11.5R 静态数据库与双语词表
 ├── scripts/                # 数据提取脚本、图标生成与 PyInstaller 打包脚本
-├── tests/                  # Pytest 单元与端到端回归测试（37 项）
-├── run_advisor.py          # 统一入口（支持 --mode qt / web / hud / cli）
+├── tests/                  # Pytest 单元与端到端回归测试（40 项）
+├── run_advisor.py          # 统一入口（支持 --mode desktop / web / hud / cli）
 └── viceroys_hand.spec      # PyInstaller 单文件打包配置
 ```
 
@@ -212,8 +216,8 @@ J(k, r_{\text{fav}}) = -1000 \cdot N_{\text{leaving}} + 5 \cdot \min(\mathrm{Res
 python -m venv .venv
 .venv\Scripts\pip.exe install -r requirements.txt
 
-# 2. 启动 Qt 6 桌面版 + 后台 Web 服务
-.venv\Scripts\python.exe run_advisor.py --mode qt
+# 2. 启动统一 WebView2 桌面端 + 后台局域网服务
+.venv\Scripts\python.exe run_advisor.py --mode desktop
 
 # 3. 命令行单次诊断输出
 .venv\Scripts\python.exe run_advisor.py --mode cli --once
@@ -227,7 +231,7 @@ python -m venv .venv
 .venv\Scripts\python.exe scripts\build_exe.py
 ```
 
-- **可选本地 AI 顾问扩展（默认关闭，不接不影响核心功能）**：仅当你想在网页版右下角使用自然语言追问时，才需对接任意 OpenAI 兼容 `/chat/completions` 接口（如 LM Studio），通过桌面端「设置与状态」页或环境变量配置：
+- **可选本地 AI 顾问扩展（默认关闭，不接不影响核心功能）**：仅当你想在网页版右下角使用自然语言追问时，才需对接任意 OpenAI 兼容 `/chat/completions` 接口（如 LM Studio），通过右上角「⚙️ 设置与状态」弹窗或环境变量配置：
   - `ATS_LLM_URL`（默认 `http://127.0.0.1:1234/v1`）
   - `ATS_LLM_MODEL`（默认 `google/gemma-4-e4b`）
 - **重新编译 C# 实时插件 (`AtsLiveBridge.dll`)**：修改 `bridge/AtsLiveBridge.cs` 后运行 `powershell -ExecutionPolicy Bypass -File bridge\build_bridge.ps1`（依赖游戏目录 `Managed/*.dll` 与 .NET Framework 4.x `csc.exe`）。

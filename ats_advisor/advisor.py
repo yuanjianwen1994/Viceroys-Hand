@@ -11,6 +11,7 @@ from ats_advisor.evaluators import (
     evaluate_glades_and_relics,
     evaluate_newcomers,
     evaluate_orders,
+    evaluate_seal_quest,
     evaluate_trade,
 )
 from ats_advisor.game_db import GameDB
@@ -76,13 +77,16 @@ class AdvisorEngine:
 
         # 4. Strategic Evaluators
         decisions = []
+        glades_rec = evaluate_glades_and_relics(snap, self.db)
+        seal_rec = evaluate_seal_quest(snap, self.db, lp_base)
         for rec in (
+            seal_rec,
             evaluate_blueprints(snap, self.db, lp_base, archetype=archetype),
             evaluate_cornerstones(snap, self.db, lp_base, archetype=archetype),
             evaluate_orders(snap, self.db, lp_base),
             evaluate_newcomers(snap, self.db, lp_base, archetype=archetype),
             evaluate_trade(snap, self.db, lp_base, archetype=archetype),
-            evaluate_glades_and_relics(snap, self.db),
+            glades_rec,
         ):
             if rec is not None:
                 decisions.append(rec)
@@ -158,6 +162,79 @@ class AdvisorEngine:
                 detail=f"当前距下一敌意等级仅差 {h_info['pts_to_next_level']} 点，获得 1 点声望会降低焦躁并导致敌意上升 {imp_fc['hostility_bump_on_rep_gain']} 点！",
                 action="若正在风暴季，请暂缓交付可完成的指令，等进入雨季再交！",
             ))
+
+        # Glade Event Urgency & Temporary Working Debuff Alerts
+        if glades_rec is not None:
+            for opt in glades_rec.options:
+                if not str(opt.get("id", "")).startswith("relic:"):
+                    continue
+                urg = opt.get("urgency", "SAFE")
+                t_left = opt.get("next_effect_time_left", -1.0)
+                w_need = opt.get("work_needed_sec", 0.0)
+                buf = opt.get("buffer_sec")
+                if urg in ("CRITICAL", "URGENT") or (urg == "MODERATE" and not opt.get("investigation_started")):
+                    sev = "CRITICAL" if urg == "CRITICAL" else "DECISION"
+                    alerts.append(AlertItem(
+                        severity=sev,
+                        code="RELIC_URGENT",
+                        title=f"空地事件倒计时警报 [{urg}]: {opt['label']}",
+                        detail=f"距惩罚爆发仅剩 {t_left:.0f}s，预计处理仍需 {w_need:.0f}s（缓冲 {buf:.0f}s）· 威胁: {opt.get('threat_desc', '未知')}",
+                        action=(
+                            f"立即派满 {opt.get('max_workers', 2)} 名侦察员开工并选用【{opt.get('best_decision_label', '最优方案')}】！"
+                            if opt.get("assigned_workers", 0) < opt.get("max_workers", 2)
+                            else f"全力加速中（当前 {opt.get('assigned_workers')}/{opt.get('max_workers')} 人），保持交付完毕！"
+                        ),
+                    ))
+                if opt.get("storm_crash_species") and not opt.get("investigation_started"):
+                    crashes = "、".join(opt["storm_crash_species"])
+                    dtags = "、".join(opt.get("working_debuff_tags") or ["临时减益"])
+                    if opt.get("wait_advised"):
+                        alerts.append(AlertItem(
+                            severity="DECISION",
+                            code="RELIC_DEBUFF_STORM",
+                            title=f"事件临时减益防崩盘提示: {opt['label']}",
+                            detail=f"工作期间减益（{dtags}）跨越风暴将导致 {crashes} 满意度跌破 0！当前爆发倒计时尚充裕。",
+                            action="⏳ 切勿在晴季末/风暴前夕开工——等风暴结束进入雨季再派人！",
+                        ))
+                    else:
+                        alerts.append(AlertItem(
+                            severity="CRITICAL",
+                            code="RELIC_DEBUFF_STORM",
+                            title=f"事件临时减益冲突警报: {opt['label']}",
+                            detail=f"爆发倒计时紧迫但工作减益（{dtags}）会拖垮 {crashes} 至离村！",
+                            action="🚨 立即开工并做好【撤伐木工 + 偏袒 + 火塘献祭】兜底准备！",
+                        ))
+
+        act_deb = micro_plan.get("active_event_debuffs") or {}
+        if act_deb.get("persists_into_storm") and act_deb.get("active_list"):
+            e0 = act_deb["active_list"][0]
+            alerts.append(AlertItem(
+                severity="DECISION",
+                code="RELIC_ACTIVE_DEBUFF",
+                title=f"正在承受事件临时减益: {e0['label']} (约剩 {e0['time_left_sec']:.0f}s 解除)",
+                detail=f"生效中惩罚: {'、'.join(e0['impacts'].get('tags') or ['持续负面效果'])}（将影响本次风暴）。",
+                action="保持满编侦察员尽快解完以解除 Debuff，同步关注上方风暴预案。",
+            ))
+
+        # Sealed Forest Alerts
+        if seal_rec is not None and snap.seal is not None:
+            if any(o.get("can_complete") for o in seal_rec.options):
+                alerts.append(AlertItem(
+                    severity="DECISION",
+                    code="SEAL_READY",
+                    title=f"🔮 古老封印第 {snap.seal.completed_stages + 1}/{snap.seal.total_stages} 阶段已可交付！",
+                    detail=seal_rec.action_summary,
+                    action=f"立即打开封印面板交付: {seal_rec.best_option}",
+                ))
+            plg = snap.seal.current_plague if snap.season == 2 else snap.seal.next_plague
+            if plg and (snap.season == 2 or (snap.season == 1 and snap.time_till_next_season <= 90.0)):
+                alerts.append(AlertItem(
+                    severity="CRITICAL" if snap.season == 2 else "STRATEGY",
+                    code="SEAL_PLAGUE",
+                    title=f"🔮 封印风暴瘟疫{'生效中' if snap.season == 2 else '预警'}: {plg.get('displayName', '封印瘟疫')}",
+                    detail=str(plg.get("description") or "风暴期封印诅咒激活，注意提前留足对应对策资源。"),
+                    action="结合风暴预案与当前封印阶段需求做针对性布防。",
+                ))
 
         # Pending high-value decision alerts
         for d in decisions:
@@ -240,7 +317,18 @@ class AdvisorEngine:
         unresolved_relics = sum(1 for r in snap.active_relics if not r.investigation_finished)
         cache_rep_est = min(4.0, (tools_stock // 6) * 0.75 + unresolved_relics * 0.75)
         arch_name = archetype["primary"]["name"]
-        if snap.has_won or rep_rem <= 0.01:
+        is_sealed = bool(snap.seal and snap.seal.is_sealed_biome)
+        if is_sealed and snap.seal is not None:
+            if snap.seal.is_seal_completed or snap.has_won:
+                rm_summary = "已修复古老封印并达成胜利！"
+            else:
+                st_done = snap.seal.completed_stages
+                st_tot = snap.seal.total_stages
+                rm_summary = (
+                    f"🔮 封印关卡模式：已完成封印 {st_done}/{st_tot} 阶段（声望条仅解锁蓝图与降焦躁，完成 4 阶段封印即获胜） | "
+                    f"流派【{arch_name}】（{archetype['population_guidance']}）"
+                )
+        elif snap.has_won or rep_rem <= 0.01:
             rm_summary = "已达成胜利条件！"
         else:
             rm_summary = (
@@ -293,6 +381,19 @@ class AdvisorEngine:
             "food_runway_sec": round(food_sec, 0),
             "blight": blight_fc,
             "species": species_summary,
+            "is_sealed_biome": is_sealed,
+            "seal": (
+                {
+                    "seal_found": snap.seal.seal_found,
+                    "completed_stages": snap.seal.completed_stages,
+                    "total_stages": snap.seal.total_stages,
+                    "is_seal_completed": snap.seal.is_seal_completed,
+                    "current_plague": snap.seal.current_plague,
+                    "next_plague": snap.seal.next_plague,
+                }
+                if is_sealed and snap.seal is not None
+                else None
+            ),
             "has_won": snap.has_won,
             "has_lost": snap.has_lost,
         }

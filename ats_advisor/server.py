@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import pathlib
 import sys
 import threading
@@ -89,6 +90,8 @@ class AdvisorStateHub:
                     "server_host": self.config.server_host,
                     "lan_urls": [f"http://{ip}:{self.config.server_port}" for ip in detect_lan_ips()],
                     "has_cached_game_icons": has_cached_game_icons(),
+                    "llm_url": self.config.llm_url,
+                    "llm_model": self.config.llm_model,
                 },
             }
 
@@ -257,6 +260,32 @@ def create_server(hub: AdvisorStateHub) -> ThreadingHTTPServer:
                 save_user_settings({"game_dir": str(new_dir)})
                 self._send_json(HTTPStatus.OK, {"ok": True, "gameDir": str(new_dir), "payload": hub.refresh_once()})
                 return
+            if path == "/api/llm_settings":
+                if not self._is_loopback():
+                    self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "出于安全限制，修改 AI 接口仅允许在本机 (127.0.0.1) 操作。"})
+                    return
+                llm_url = str(body.get("llm_url") or "").strip() or "http://127.0.0.1:1234/v1"
+                llm_model = str(body.get("llm_model") or "").strip() or "google/gemma-4-e4b"
+                hub.config.llm_url = llm_url
+                hub.config.llm_model = llm_model
+                save_user_settings({"llm_url": llm_url, "llm_model": llm_model})
+                self._send_json(HTTPStatus.OK, {"ok": True, "payload": hub.refresh_once()})
+                return
+            if path == "/api/open_save_dir":
+                if not self._is_loopback():
+                    self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "仅允许在本机打开存档目录。"})
+                    return
+                sd = hub.config.save_dir
+                if not sd.exists():
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": f"目录不存在: {sd}"})
+                    return
+                try:
+                    if hasattr(os, "startfile"):
+                        os.startfile(str(sd))  # type: ignore[attr-defined]
+                    self._send_json(HTTPStatus.OK, {"ok": True})
+                except Exception as exc:
+                    self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"ok": False, "error": str(exc)})
+                return
             if path == "/api/bridge/install":
                 if not self._is_loopback():
                     self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "出于安全限制，插件安装/卸载仅允许在本机 (127.0.0.1) 操作。"})
@@ -304,7 +333,9 @@ def start_http_server_with_port_fallback(
         hub.config.server_port = cand
         try:
             srv = create_server(hub)
-            return srv, cand
+            actual_port = int(srv.server_address[1])
+            hub.config.server_port = actual_port
+            return srv, actual_port
         except OSError as exc:
             last_err = exc
             continue
