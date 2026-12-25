@@ -1,0 +1,1089 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Text;
+using System.Threading;
+using Newtonsoft.Json;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using Eremite;
+using Eremite.Buildings;
+using Eremite.Controller;
+using Eremite.Model;
+using Eremite.Model.Configs;
+using Eremite.Model.Orders;
+using Eremite.Model.State;
+using Eremite.Services;
+using Eremite.WorldMap;
+
+namespace Doorstop
+{
+    public static class Entrypoint
+    {
+        private static int _started = 0;
+
+        public static void Start()
+        {
+            if (Interlocked.Exchange(ref _started, 1) != 0) return;
+            try
+            {
+                AtsLiveBridge.BridgeLog.Init();
+                AtsLiveBridge.BridgeLog.Write("Doorstop.Entrypoint.Start invoked.");
+                if (!TryHookUnity())
+                {
+                    AppDomain.CurrentDomain.AssemblyLoad += OnAssemblyLoad;
+                }
+            }
+            catch (Exception ex)
+            {
+                AtsLiveBridge.BridgeLog.Write("Entrypoint error: " + ex);
+            }
+        }
+
+        private static void OnAssemblyLoad(object sender, AssemblyLoadEventArgs args)
+        {
+            try
+            {
+                var name = args.LoadedAssembly.GetName().Name;
+                if (name == "UnityEngine.CoreModule" || name == "Assembly-CSharp")
+                {
+                    if (TryHookUnity())
+                    {
+                        AppDomain.CurrentDomain.AssemblyLoad -= OnAssemblyLoad;
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static int _hooked = 0;
+        private static bool TryHookUnity()
+        {
+            if (_hooked != 0) return true;
+            try
+            {
+                // Verify UnityEngine.SceneManagement is loaded before subscribing
+                SceneManager.sceneLoaded += OnSceneLoaded;
+                Interlocked.Exchange(ref _hooked, 1);
+                AtsLiveBridge.BridgeLog.Write("Hooked SceneManager.sceneLoaded.");
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static int _spawned = 0;
+        private static void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+        {
+            if (Interlocked.Exchange(ref _spawned, 1) != 0) return;
+            try
+            {
+                var go = new GameObject("AtsAdvisorBridgeHost");
+                UnityEngine.Object.DontDestroyOnLoad(go);
+                go.hideFlags = HideFlags.HideAndDontSave;
+                go.AddComponent<AtsLiveBridge.BridgeBehaviour>();
+                AtsLiveBridge.BridgeLog.Write("Spawned BridgeBehaviour on scene: " + scene.name);
+            }
+            catch (Exception ex)
+            {
+                Interlocked.Exchange(ref _spawned, 0);
+                AtsLiveBridge.BridgeLog.Write("Spawn error: " + ex);
+            }
+        }
+    }
+}
+
+namespace AtsLiveBridge
+{
+    internal static class BridgeLog
+    {
+        private static readonly object LockObj = new object();
+        private static string _logPath;
+
+        public static void Init()
+        {
+            try
+            {
+                var dir = Path.GetDirectoryName(typeof(BridgeLog).Assembly.Location) ?? ".";
+                _logPath = Path.Combine(dir, "bridge.log");
+                File.WriteAllText(_logPath, "[" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "] ATS Live Bridge starting\r\n", Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        public static void Write(string msg)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(_logPath)) return;
+                lock (LockObj)
+                {
+                    File.AppendAllText(_logPath, "[" + DateTime.Now.ToString("HH:mm:ss") + "] " + msg + "\r\n", Encoding.UTF8);
+                }
+            }
+            catch { }
+        }
+    }
+
+    public sealed class BridgeBehaviour : MonoBehaviour
+    {
+        private const int Port = 27182;
+        private const string BridgeVersion = "1.1.1";
+        private static readonly JsonSerializerSettings SafeJsonSettings = new JsonSerializerSettings
+        {
+            ReferenceLoopHandling = ReferenceLoopHandling.Ignore,
+            MaxDepth = 16,
+            NullValueHandling = NullValueHandling.Ignore
+        };
+
+        private TcpListener _listener;
+        private Thread _serverThread;
+        private volatile bool _running;
+        private float _nextSampleTime = 0f;
+        private bool _dbBuilt = false;
+        private volatile string _lastError = "";
+        private string _lastLoggedError = "";
+
+        private volatile byte[] _healthBytes = Encoding.UTF8.GetBytes("{\"ok\":true,\"initializing\":true}");
+        private volatile byte[] _stateBytes = Encoding.UTF8.GetBytes("{\"mode\":\"initializing\"}");
+        private volatile byte[] _dbBytes = Encoding.UTF8.GetBytes("{\"ready\":false}");
+
+        private void Awake()
+        {
+            StartHttpServer();
+        }
+
+        private void StartHttpServer()
+        {
+            try
+            {
+                _listener = new TcpListener(IPAddress.Loopback, Port);
+                _listener.Start();
+                _running = true;
+                _serverThread = new Thread(ServerLoop) { IsBackground = true, Name = "AtsAdvisorHttp" };
+                _serverThread.Start();
+                BridgeLog.Write("HTTP loopback server listening on 127.0.0.1:" + Port);
+            }
+            catch (Exception ex)
+            {
+                BridgeLog.Write("Failed to start HTTP server: " + ex);
+            }
+        }
+
+        private void ServerLoop()
+        {
+            while (_running)
+            {
+                try
+                {
+                    var client = _listener.AcceptTcpClient();
+                    ThreadPool.QueueUserWorkItem(HandleClient, client);
+                }
+                catch (SocketException)
+                {
+                    if (!_running) break;
+                }
+                catch (Exception ex)
+                {
+                    if (_running) BridgeLog.Write("Accept error: " + ex.Message);
+                }
+            }
+        }
+
+        private void HandleClient(object state)
+        {
+            using (var client = (TcpClient)state)
+            {
+                try
+                {
+                    client.NoDelay = true;
+                    client.ReceiveTimeout = 1000;
+                    client.SendTimeout = 2000;
+                    using (var stream = client.GetStream())
+                    using (var reader = new StreamReader(stream, Encoding.ASCII, false, 1024, true))
+                    {
+                        var reqLine = reader.ReadLine();
+                        if (string.IsNullOrEmpty(reqLine)) return;
+                        while (true)
+                        {
+                            var hdr = reader.ReadLine();
+                            if (string.IsNullOrEmpty(hdr)) break;
+                        }
+                        var parts = reqLine.Split(' ');
+                        var path = parts.Length >= 2 ? parts[1] : "/";
+                        int qIdx = path.IndexOf('?');
+                        if (qIdx >= 0) path = path.Substring(0, qIdx);
+
+                        byte[] body;
+                        string status = "200 OK";
+                        if (path == "/api/health") body = _healthBytes;
+                        else if (path == "/api/state") body = _stateBytes;
+                        else if (path == "/api/db") body = _dbBytes;
+                        else
+                        {
+                            status = "404 Not Found";
+                            body = Encoding.UTF8.GetBytes("{\"error\":\"not_found\"}");
+                        }
+
+                        var header = "HTTP/1.1 " + status + "\r\n"
+                            + "Content-Type: application/json; charset=utf-8\r\n"
+                            + "Content-Length: " + body.Length + "\r\n"
+                            + "Access-Control-Allow-Origin: *\r\n"
+                            + "Connection: close\r\n\r\n";
+                        var hdrBytes = Encoding.ASCII.GetBytes(header);
+                        stream.Write(hdrBytes, 0, hdrBytes.Length);
+                        stream.Write(body, 0, body.Length);
+                        stream.Flush();
+                    }
+                }
+                catch { }
+            }
+        }
+
+        private void Update()
+        {
+            float now = Time.unscaledTime;
+            if (now < _nextSampleTime) return;
+            _nextSampleTime = now + 0.5f;
+
+            try
+            {
+                var main = MainController.Instance;
+                if (main == null) return;
+
+                if (!_dbBuilt && main.Settings != null && main.AppServices != null && main.AppServices.Loaded)
+                {
+                    TryBuildStaticDb(main);
+                }
+
+                bool inSettlement = false;
+                var gc = GameController.Instance;
+                if (gc != null && GameController.IsGameActive && gc.GameServices != null && gc.GameServices.Loaded)
+                {
+                    inSettlement = true;
+                    _lastError = "";
+                    _stateBytes = Encoding.UTF8.GetBytes(SerializeSettlement(main, gc.GameServices));
+                }
+                else
+                {
+                    _lastError = "";
+                    _stateBytes = Encoding.UTF8.GetBytes(SerializeWorldOrMenu(main));
+                }
+
+                string ver = "";
+                try { ver = main.Build != null ? main.Build.GetVersion() : ""; } catch { }
+                string locale = "";
+                try { locale = main.AppServices != null && main.AppServices.TextsService != null ? main.AppServices.TextsService.CurrentLocaCode : ""; } catch { }
+
+                var health = new Dictionary<string, object>
+                {
+                    { "ok", true },
+                    { "bridgeVersion", BridgeVersion },
+                    { "gameVersion", ver },
+                    { "inSettlement", inSettlement },
+                    { "locale", locale },
+                    { "hasDb", _dbBuilt },
+                    { "lastError", _lastError },
+                    { "timestamp", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() }
+                };
+                _healthBytes = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(health, SafeJsonSettings));
+            }
+            catch (Exception ex)
+            {
+                RecordError("Update", ex);
+            }
+        }
+
+        private void RecordError(string scope, Exception ex)
+        {
+            string msg = scope + ": " + ex.Message;
+            _lastError = msg;
+            if (msg != _lastLoggedError)
+            {
+                _lastLoggedError = msg;
+                BridgeLog.Write("Error [" + scope + "]: " + ex);
+            }
+        }
+
+        private string SafeText(LocaText lt)
+        {
+            try { return lt != null && lt.HasText ? lt.Text : ""; }
+            catch { return ""; }
+        }
+
+        private string SafeLoca(ITextsService ts, string key)
+        {
+            try { return ts != null && !string.IsNullOrEmpty(key) && ts.HasKey(key) ? ts.GetLocaText(key) : ""; }
+            catch { return ""; }
+        }
+
+        private void TryBuildStaticDb(IController main)
+        {
+            try
+            {
+                var settings = main.Settings;
+                var ts = main.AppServices.TextsService;
+                var db = new Dictionary<string, object>();
+                db["ready"] = true;
+                db["schemaVersion"] = "live-" + (main.Build != null ? main.Build.GetVersion() : "unknown");
+                db["locale"] = ts != null ? ts.CurrentLocaCode : "";
+
+                // Races
+                var races = new Dictionary<string, object>();
+                if (settings.Races != null)
+                {
+                    foreach (var r in settings.Races)
+                    {
+                        if (r == null) continue;
+                        var needNames = new List<string>();
+                        if (r.needs != null) foreach (var n in r.needs) if (n != null) needNames.Add(n.Name);
+                        races[r.Name] = new Dictionary<string, object>
+                        {
+                            { "id", r.Name },
+                            { "displayName", SafeText(r.displayName) },
+                            { "initialResolve", r.initialResolve },
+                            { "minResolve", r.minResolve },
+                            { "maxResolve", r.maxResolve },
+                            { "minResolveForReputation", (int)r.resolveForReputationTreshold.x },
+                            { "maxResolveForReputation", (int)r.resolveForReputationTreshold.y },
+                            { "decadence", r.reputationTresholdIncreasePerReputation },
+                            { "resolveToReputationRatio", r.resolveToReputationRatio },
+                            { "populationToReputationRatio", r.populationToReputationRatio },
+                            { "reputationPerSec", r.reputationPerSec },
+                            { "maxReputationFromResolvePerSec", r.maxReputationFromResolvePerSec },
+                            { "minPopulationToGainReputation", r.minPopulationToGainReputation },
+                            { "needsInterval", r.needsInterval },
+                            { "hungerTolerance", r.hungerTolerance },
+                            { "canBeFavored", r.canBeFavored },
+                            { "needs", needNames }
+                        };
+                    }
+                }
+                db["races"] = races;
+
+                // Goods
+                var goods = new Dictionary<string, object>();
+                if (settings.Goods != null)
+                {
+                    foreach (var g in settings.Goods)
+                    {
+                        if (g == null) continue;
+                        goods[g.Name] = new Dictionary<string, object>
+                        {
+                            { "id", g.Name },
+                            { "displayName", SafeText(g.displayName) },
+                            { "category", g.category != null ? g.category.Name : "" },
+                            { "eatable", g.eatable },
+                            { "eatingFullness", g.eatingFullness },
+                            { "canBeBurned", g.canBeBurned },
+                            { "burningTime", g.burningTime },
+                            { "tradingSellValue", g.tradingSellValue },
+                            { "tradingBuyValue", g.tradingBuyValue }
+                        };
+                    }
+                }
+                db["goods"] = goods;
+
+                // Needs
+                var needs = new Dictionary<string, object>();
+                if (settings.Needs != null)
+                {
+                    foreach (var n in settings.Needs)
+                    {
+                        if (n == null) continue;
+                        needs[n.Name] = new Dictionary<string, object>
+                        {
+                            { "id", n.Name },
+                            { "displayName", n.DisplayName },
+                            { "category", n.category != null ? n.category.Name : "" },
+                            { "resolveBonus", n.effect != null ? n.effect.resolve : 0 },
+                            { "referenceGood", n.referenceGood != null ? n.referenceGood.Name : null },
+                            { "requiresInstitution", n.requiresInstitution },
+                            { "canBeProhibited", n.canBeProhibited }
+                        };
+                    }
+                }
+                db["needs"] = needs;
+
+                // Buildings & recipes
+                var buildings = new Dictionary<string, object>();
+                if (settings.Buildings != null)
+                {
+                    foreach (var b in settings.Buildings)
+                    {
+                        if (b == null) continue;
+                        var bDict = new Dictionary<string, object>
+                        {
+                            { "id", b.Name },
+                            { "displayName", SafeText(b.displayName) },
+                            { "type", b.Type.ToString() },
+                            { "workplaces", b.WorkplacesCount }
+                        };
+                        var cost = new Dictionary<string, int>();
+                        if (b.requiredGoods != null)
+                        {
+                            foreach (var gr in b.requiredGoods)
+                            {
+                                if (gr != null && gr.good != null) cost[gr.good.Name] = gr.amount;
+                            }
+                        }
+                        bDict["cost"] = cost;
+
+                        var recList = new List<object>();
+                        var wm = b as WorkshopModel;
+                        var cm = b as CampModel;
+                        var gm = b as GathererHutModel;
+                        var fhm = b as FishingHutModel;
+                        var fm = b as FarmModel;
+                        var mm = b as MineModel;
+                        var rcm = b as RainCatcherModel;
+                        var im = b as InstitutionModel;
+                        var hm = b as HouseModel;
+
+                        if (wm != null && wm.recipes != null)
+                        {
+                            foreach (var r in wm.recipes)
+                            {
+                                if (r == null) continue;
+                                var slots = new List<object>();
+                                if (r.requiredGoods != null)
+                                {
+                                    foreach (var gs in r.requiredGoods)
+                                    {
+                                        var alts = new List<object>();
+                                        if (gs != null && gs.goods != null)
+                                        {
+                                            foreach (var gr in gs.goods)
+                                            {
+                                                if (gr != null && gr.good != null)
+                                                    alts.Add(new Dictionary<string, object> { { "good", gr.good.Name }, { "amount", gr.amount } });
+                                            }
+                                        }
+                                        slots.Add(alts);
+                                    }
+                                }
+                                recList.Add(new Dictionary<string, object>
+                                {
+                                    { "recipeName", r.Name },
+                                    { "producedGood", r.producedGood != null && r.producedGood.good != null ? r.producedGood.good.Name : "" },
+                                    { "amount", r.producedGood != null ? r.producedGood.amount : 0 },
+                                    { "grade", r.grade != null ? r.grade.level : 0 },
+                                    { "productionTime", r.productionTime },
+                                    { "ingredients", slots }
+                                });
+                            }
+                        }
+                        else if (cm != null && cm.recipes != null)
+                        {
+                            foreach (var r in cm.recipes)
+                            {
+                                if (r == null || r.refGood == null || r.refGood.good == null) continue;
+                                recList.Add(new Dictionary<string, object>
+                                {
+                                    { "recipeName", r.Name },
+                                    { "producedGood", r.refGood.good.Name },
+                                    { "amount", r.refGood.amount },
+                                    { "grade", r.grade != null ? r.grade.level : 1 },
+                                    { "productionTime", r.productionTime },
+                                    { "ingredients", new List<object>() }
+                                });
+                            }
+                        }
+                        else if (gm != null && gm.recipes != null)
+                        {
+                            foreach (var r in gm.recipes)
+                            {
+                                if (r == null || r.refGood == null || r.refGood.good == null) continue;
+                                recList.Add(new Dictionary<string, object>
+                                {
+                                    { "recipeName", r.Name },
+                                    { "producedGood", r.refGood.good.Name },
+                                    { "amount", r.refGood.amount },
+                                    { "grade", r.grade != null ? r.grade.level : 1 },
+                                    { "productionTime", r.productionTime },
+                                    { "ingredients", new List<object>() }
+                                });
+                            }
+                        }
+                        else if (fhm != null && fhm.recipes != null)
+                        {
+                            foreach (var r in fhm.recipes)
+                            {
+                                if (r == null || r.refGood == null || r.refGood.good == null) continue;
+                                recList.Add(new Dictionary<string, object>
+                                {
+                                    { "recipeName", r.Name },
+                                    { "producedGood", r.refGood.good.Name },
+                                    { "amount", r.refGood.amount },
+                                    { "grade", r.grade != null ? r.grade.level : 1 },
+                                    { "productionTime", r.productionTime },
+                                    { "ingredients", new List<object>() }
+                                });
+                            }
+                        }
+                        else if (fm != null && fm.recipes != null)
+                        {
+                            foreach (var r in fm.recipes)
+                            {
+                                if (r == null || r.producedGood == null || r.producedGood.good == null) continue;
+                                recList.Add(new Dictionary<string, object>
+                                {
+                                    { "recipeName", r.Name },
+                                    { "producedGood", r.producedGood.good.Name },
+                                    { "amount", r.producedGood.amount },
+                                    { "grade", r.grade != null ? r.grade.level : 2 },
+                                    { "productionTime", r.plantingTime + r.harvestTime },
+                                    { "ingredients", new List<object>() }
+                                });
+                            }
+                        }
+                        else if (mm != null && mm.recipes != null)
+                        {
+                            foreach (var r in mm.recipes)
+                            {
+                                if (r == null || r.producedGood == null || r.producedGood.good == null) continue;
+                                recList.Add(new Dictionary<string, object>
+                                {
+                                    { "recipeName", r.Name },
+                                    { "producedGood", r.producedGood.good.Name },
+                                    { "amount", r.producedGood.amount },
+                                    { "grade", r.grade != null ? r.grade.level : 2 },
+                                    { "productionTime", r.productionTime },
+                                    { "ingredients", new List<object>() }
+                                });
+                            }
+                        }
+                        else if (rcm != null && rcm.recipes != null)
+                        {
+                            foreach (var r in rcm.recipes)
+                            {
+                                if (r == null || r.water == null) continue;
+                                recList.Add(new Dictionary<string, object>
+                                {
+                                    { "recipeName", r.Name },
+                                    { "producedGood", r.GetProducedGood() },
+                                    { "amount", r.amount },
+                                    { "grade", r.grade != null ? r.grade.level : 1 },
+                                    { "productionTime", r.productionTime },
+                                    { "ingredients", new List<object>() }
+                                });
+                            }
+                        }
+                        else if (im != null)
+                        {
+                            var prov = new List<string>();
+                            if (im.recipes != null)
+                                foreach (var ir in im.recipes)
+                                    if (ir != null && ir.servedNeed != null) prov.Add(ir.servedNeed.Name);
+                            bDict["providedNeeds"] = prov;
+                        }
+                        else if (hm != null)
+                        {
+                            bDict["houseCapacity"] = hm.housingPlaces;
+                            var hr = new List<string>();
+                            if (hm.housingRaces != null) foreach (var r in hm.housingRaces) if (r != null) hr.Add(r.Name);
+                            bDict["houseRaces"] = hr;
+                        }
+
+                        if (recList.Count > 0) bDict["recipes"] = recList;
+                        buildings[b.Name] = bDict;
+                    }
+                }
+                db["buildings"] = buildings;
+
+                // Effects
+                var effects = new Dictionary<string, object>();
+                if (settings.effects != null)
+                {
+                    foreach (var e in settings.effects)
+                    {
+                        if (e == null) continue;
+                        effects[e.Name] = new Dictionary<string, object>
+                        {
+                            { "id", e.Name },
+                            { "displayName", e.DisplayName },
+                            { "description", e.Description },
+                            { "rarity", e.rarity.ToString() },
+                            { "isPositive", e.IsPositive },
+                            { "tradingBuyValue", e.tradingBuyValue }
+                        };
+                    }
+                }
+                db["effects"] = effects;
+
+                // Difficulties
+                var diffs = new Dictionary<string, object>();
+                if (settings.difficulties != null)
+                {
+                    foreach (var d in settings.difficulties)
+                    {
+                        if (d == null) continue;
+                        diffs[d.Name] = new Dictionary<string, object>
+                        {
+                            { "id", d.Name },
+                            { "index", d.index },
+                            { "prestige", d.ascensionIndex },
+                            { "displayName", d.GetRawDisplayName() },
+                            { "blightFootprintRate", d.blightFootprintRate },
+                            { "blightCorruptionRate", d.blightCorruptionRate }
+                        };
+                    }
+                }
+                db["difficulties"] = diffs;
+
+                _dbBytes = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(db, SafeJsonSettings));
+                _dbBuilt = true;
+                BridgeLog.Write("Built live static DB: buildings=" + buildings.Count + " goods=" + goods.Count + " effects=" + effects.Count);
+            }
+            catch (Exception ex)
+            {
+                BridgeLog.Write("TryBuildStaticDb error: " + ex);
+                _dbBuilt = true; // prevent tight error loop
+            }
+        }
+
+        private string SerializeWorldOrMenu(IController main)
+        {
+            var root = new Dictionary<string, object>();
+            root["mode"] = "world_or_menu";
+            root["timestamp"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            try
+            {
+                var mc = MetaController.Instance;
+                if (mc != null && mc.MetaServices != null && mc.MetaServices.Loaded)
+                {
+                    var ms = mc.MetaServices.MetaStateService;
+                    if (ms != null)
+                    {
+                        root["embarkBonuses"] = ms.EmbarkBonuses;
+                        root["gameConditions"] = ms.GameConditions;
+                        root["economy"] = ms.Economy;
+                        root["level"] = ms.Level;
+                    }
+                }
+            }
+            catch { }
+            return JsonConvert.SerializeObject(root, SafeJsonSettings);
+        }
+
+        private string SerializeSettlement(IController main, IGameServices gs)
+        {
+            var root = new Dictionary<string, object>();
+            var sectionErrors = new List<string>();
+            root["mode"] = "settlement";
+            root["bridgeVersion"] = BridgeVersion;
+            root["timestamp"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+            var st = gs.StateService;
+            var cond = st != null ? st.Conditions : null;
+            var gp = st != null ? st.Gameplay : null;
+            var obj = st != null ? st.GameObjectives : null;
+
+            // 1. Conditions & Difficulty
+            try
+            {
+                if (cond != null)
+                {
+                    var diffModel = gs.BiomeService != null ? gs.BiomeService.Difficulty : null;
+                    root["conditions"] = new Dictionary<string, object>
+                    {
+                        { "biomeName", cond.biomeName },
+                        { "mapName", cond.mapName },
+                        { "difficulty", cond.difficulty },
+                        { "prestige", diffModel != null ? diffModel.ascensionIndex : 0 },
+                        { "reputationToWin", cond.reputationToWin },
+                        { "reputationPenaltyToLoose", cond.reputationPenaltyToLoose },
+                        { "reputationPenaltyPerSec", cond.reputationPenaltyPerSec },
+                        { "baseDrizzleDuration", cond.baseDrizzleDuration },
+                        { "baseClearanceDuration", cond.baseClearanceDuration },
+                        { "baseStormDuration", cond.baseStormDuration },
+                        { "isBlightActive", cond.isBlightActive },
+                        { "blightCorruptionRate", cond.blightCorruptionRate },
+                        { "races", cond.races },
+                        { "revealedRaces", cond.revealedRaces }
+                    };
+                }
+            }
+            catch (Exception ex) { sectionErrors.Add("conditions:" + ex.Message); RecordError("conditions", ex); }
+
+            // 2. Calendar & Time
+            try
+            {
+                var cal = gs.CalendarService;
+                root["calendar"] = new Dictionary<string, object>
+                {
+                    { "year", cal != null ? cal.Year : (gp != null ? gp.year : 1) },
+                    { "season", cal != null ? (int)cal.Season : (gp != null ? (int)gp.season : 0) },
+                    { "quarter", cal != null ? (int)cal.Quarter : (gp != null ? (int)gp.quarter : 0) },
+                    { "seasonProgress", cal != null ? cal.GetCurrentSeasonProgress() : 0f },
+                    { "timeTillNextSeasonChange", cal != null ? cal.GetTimeTillNextSeasonChange() : 0f },
+                    { "gameTime", gs.GameTimeService != null ? gs.GameTimeService.Time : 0f },
+                    { "timeScale", st != null && st.Engine != null ? st.Engine.timeScale : 1f }
+                };
+            }
+            catch (Exception ex) { sectionErrors.Add("calendar:" + ex.Message); RecordError("calendar", ex); }
+
+            // 3. Objectives
+            try
+            {
+                if (obj != null)
+                {
+                    var repSvc = gs.ReputationService;
+                    float penPerSec = obj.reputationPenaltyRate;
+                    try { if (repSvc != null) penPerSec = repSvc.GetReputationPenaltyPerSec(); } catch { }
+                    root["objectives"] = new Dictionary<string, object>
+                    {
+                        { "finished", obj.finished },
+                        { "hasWon", obj.hasWon },
+                        { "hasLost", obj.hasLost },
+                        { "reputation", obj.reputation },
+                        { "reputationPenalty", obj.reputationPenalty },
+                        { "reputationPenaltyPerSec", penPerSec },
+                        { "reputationSources", obj.reputationSources }
+                    };
+                }
+            }
+            catch (Exception ex) { sectionErrors.Add("objectives:" + ex.Message); RecordError("objectives", ex); }
+
+            // 4. Hostility (iterate StateService.Hostility.sources safely without GetPointsFor missing-key throws)
+            try
+            {
+                var hostSvc = gs.HostilityService;
+                var hState = st != null ? st.Hostility : null;
+                if (hState != null)
+                {
+                    var sources = new Dictionary<string, object>();
+                    if (hState.sources != null)
+                    {
+                        foreach (var kv in hState.sources)
+                        {
+                            if (kv.Value == null) continue;
+                            if (kv.Value.points != 0 || kv.Value.sourceAmount != 0)
+                            {
+                                sources[kv.Key.ToString()] = new Dictionary<string, object>
+                                {
+                                    { "points", kv.Value.points },
+                                    { "amount", kv.Value.sourceAmount }
+                                };
+                            }
+                        }
+                    }
+                    int pts = hState.points;
+                    int lvl = hState.level;
+                    int nextPts = (lvl + 1) * 100;
+                    int leftPts = Math.Max(0, nextPts - pts);
+                    float mult = 1f;
+                    int perWc = 4;
+                    int perVil = 2;
+                    if (hostSvc != null)
+                    {
+                        try { if (hostSvc.Points != null) pts = hostSvc.Points.Value; } catch { }
+                        try { if (hostSvc.Level != null) lvl = hostSvc.Level.Value; } catch { }
+                        try { nextPts = hostSvc.GetPointsForNextLevel(); } catch { }
+                        try { leftPts = hostSvc.GetPointsLeftToNextLevel(); } catch { }
+                        try { mult = hostSvc.GetMultiplier(); } catch { }
+                        try { perWc = hostSvc.GetPointsForEachSource(HostilitySource.Woodcutter); } catch { }
+                        try { perVil = hostSvc.GetPointsForEachSource(HostilitySource.Villager); } catch { }
+                    }
+                    root["hostility"] = new Dictionary<string, object>
+                    {
+                        { "points", pts },
+                        { "level", lvl },
+                        { "pointsForNextLevel", nextPts },
+                        { "pointsLeftToNextLevel", leftPts },
+                        { "multiplier", mult },
+                        { "pointsPerWoodcutter", perWc },
+                        { "pointsPerVillager", perVil },
+                        { "sources", sources }
+                    };
+                }
+            }
+            catch (Exception ex) { sectionErrors.Add("hostility:" + ex.Message); RecordError("hostility", ex); }
+
+            // 5. Blightrot
+            try
+            {
+                var bs = gs.BlightService;
+                if (bs != null)
+                {
+                    root["blight"] = new Dictionary<string, object>
+                    {
+                        { "activeCysts", bs.GetGlobalActiveCysts() },
+                        { "freeCysts", bs.CountGlobalFreeCysts() },
+                        { "corruptionPerSec", bs.GetGlobalCorruptionPerSec() },
+                        { "isCorruptionPredicted", bs.IsCorruptionPredicted() },
+                        { "predictedPct", bs.GetPredictedPercentageCorruption() },
+                        { "cystsActive", bs.AreCystsActive() }
+                    };
+                }
+            }
+            catch (Exception ex) { sectionErrors.Add("blight:" + ex.Message); }
+
+            // 6. Species Resolve & Actors
+            try
+            {
+                var resSvc = gs.ResolveService;
+                var vilSvc = gs.VillagersService;
+                var needSvc = gs.NeedsService;
+                var actors = st != null ? st.Actors : null;
+                if (cond != null && cond.races != null)
+                {
+                    var speciesDict = new Dictionary<string, object>();
+                    foreach (var rname in cond.races)
+                    {
+                        if (string.IsNullOrEmpty(rname)) continue;
+                        RaceModel raceModel = null;
+                        try { raceModel = main.Settings.GetRace(rname); } catch { }
+                        int pop = 0, idle = 0, homeless = 0;
+                        try { if (vilSvc != null) pop = vilSvc.GetAliveRaceAmount(rname); } catch { }
+                        try { if (vilSvc != null) idle = vilSvc.GetDefaultProfessionAmount(rname); } catch { }
+                        try { if (vilSvc != null) homeless = vilSvc.GetHomelessAmount(rname); } catch { }
+
+                        var needsImpact = new Dictionary<string, object>();
+                        if (needSvc != null && raceModel != null && raceModel.needs != null)
+                        {
+                            foreach (var nm in raceModel.needs)
+                            {
+                                if (nm == null) continue;
+                                try
+                                {
+                                    needsImpact[nm.Name] = new Dictionary<string, object>
+                                    {
+                                        { "current", needSvc.GetCurrentResolveImpact(raceModel, nm) },
+                                        { "max", needSvc.GetMaxResolveImpact(raceModel, nm) },
+                                        { "fulfilled", needSvc.CountVillagersWithFulfilled(nm, raceModel) },
+                                        { "permitted", needSvc.IsPermited(raceModel, nm) }
+                                    };
+                                }
+                                catch { }
+                            }
+                        }
+
+                        float curRes = 0f, repGain = 0f, lvProg = 0f, lvLeft = 0f;
+                        int rndRes = 0, tgtRes = 0, minRep = 25;
+                        bool isLv = false, willLv = false;
+                        if (resSvc != null)
+                        {
+                            try { curRes = resSvc.GetResolveFor(rname); } catch { }
+                            try { rndRes = resSvc.GetRoundedResolveFor(rname); } catch { }
+                            try { tgtRes = resSvc.GetTargetResolveFor(rname); } catch { }
+                            try { minRep = resSvc.GetMinResolveForReputation(rname); } catch { }
+                            try { repGain = resSvc.GetReputationGainFor(rname); } catch { }
+                            try { lvProg = resSvc.GetLeavingProgress(rname); } catch { }
+                            try { lvLeft = resSvc.GetLeavingTimeLeft(rname); } catch { }
+                            try { isLv = resSvc.IsRaceLeaving(rname); } catch { }
+                            try { willLv = resSvc.WillRaceLeave(rname); } catch { }
+                        }
+
+                        speciesDict[rname] = new Dictionary<string, object>
+                        {
+                            { "population", pop },
+                            { "idle", idle },
+                            { "homeless", homeless },
+                            { "currentResolve", curRes },
+                            { "roundedResolve", rndRes },
+                            { "targetResolve", tgtRes },
+                            { "minResolveForReputation", minRep },
+                            { "reputationGain", repGain },
+                            { "leavingProgress", lvProg },
+                            { "leavingTimeLeft", lvLeft },
+                            { "isLeaving", isLv },
+                            { "willLeave", willLv },
+                            { "canBeFavored", raceModel == null || raceModel.canBeFavored },
+                            { "needsImpact", needsImpact }
+                        };
+                    }
+                    root["species"] = speciesDict;
+                }
+                if (actors != null)
+                {
+                    root["favoriteRace"] = actors.favoriteRace;
+                    root["consumptionPermits"] = actors.consumptionPermits;
+                    root["rawFoodConsumptionPermits"] = actors.rawFoodConsumptionPermits;
+                    root["globalResolveEffects"] = actors.globalResolveEffects;
+                    root["raceResolveEffects"] = actors.raceResolveEffects;
+                }
+            }
+            catch (Exception ex) { sectionErrors.Add("species:" + ex.Message); RecordError("species", ex); }
+
+            // 7. Goods & Storage
+            try
+            {
+                if (st != null && st.GoodsStorage != null && st.GoodsStorage.goods != null && st.GoodsStorage.goods.goods != null)
+                {
+                    var gmap = new Dictionary<string, int>();
+                    foreach (var kv in st.GoodsStorage.goods.goods)
+                    {
+                        gmap[kv.Key] = kv.Value;
+                    }
+                    root["goods"] = gmap;
+                }
+            }
+            catch (Exception ex) { sectionErrors.Add("goods:" + ex.Message); RecordError("goods", ex); }
+
+            // 8. Buildings & Content
+            try
+            {
+                if (st != null && st.Buildings != null) root["buildings"] = st.Buildings;
+                if (st != null && st.Content != null) root["content"] = st.Content;
+                if (st != null && st.Prefs != null) root["prefs"] = st.Prefs;
+            }
+            catch (Exception ex) { sectionErrors.Add("buildings:" + ex.Message); RecordError("buildings", ex); }
+
+            // 9. Decisions: Blueprints, Cornerstones, Orders, Newcomers, Trade, Seasonal Effects
+            try
+            {
+                if (st != null)
+                {
+                    root["reputationRewards"] = st.ReputationRewards;
+                    try
+                    {
+                        if (gs.ReputationRewardsService != null && gs.ReputationRewardsService.RewardsToCollect != null)
+                            root["rewardsToCollect"] = gs.ReputationRewardsService.RewardsToCollect.Value;
+                    }
+                    catch { }
+                    root["cornerstones"] = st.Cornerstones;
+                    root["newcomers"] = st.Newcomers;
+                    root["trade"] = st.Trade;
+                    root["seasonalEffects"] = st.SeasonalEffects;
+
+                    var ordList = new List<object>();
+                    if (gs.OrdersService != null && gs.OrdersService.Orders != null)
+                    {
+                        foreach (var os in gs.OrdersService.Orders)
+                        {
+                            if (os == null) continue;
+                            bool canComp = false;
+                            try
+                            {
+                                if (!string.IsNullOrEmpty(os.model))
+                                {
+                                    var om = main.Settings.GetOrder(os.model);
+                                    if (os.picked && !os.isFailed && om != null)
+                                        canComp = gs.OrdersService.CanComplete(os, om);
+                                }
+                            }
+                            catch { }
+                            ordList.Add(new Dictionary<string, object>
+                            {
+                                { "id", os.id },
+                                { "model", os.model },
+                                { "tierModel", os.tierModel },
+                                { "picked", os.picked },
+                                { "seen", os.seen },
+                                { "isFailed", os.isFailed },
+                                { "shouldBeFailable", os.shouldBeFailable },
+                                { "timeLeft", os.timeLeft },
+                                { "canComplete", canComp },
+                                { "rewards", os.rewards },
+                                { "picks", os.picks }
+                            });
+                        }
+                    }
+                    root["orders"] = ordList;
+                }
+            }
+            catch (Exception ex) { sectionErrors.Add("decisions:" + ex.Message); RecordError("decisions", ex); }
+
+            // 10. Discovered Glades ONLY (respecting fog of war)
+            try
+            {
+                if (st != null && st.World != null && st.World.glades != null)
+                {
+                    var discGlades = new List<object>();
+                    int undiscSmall = 0, undiscDangerous = 0, undiscForbidden = 0;
+                    foreach (var gl in st.World.glades)
+                    {
+                        if (gl == null) continue;
+                        if (gl.wasDiscovered)
+                        {
+                            discGlades.Add(new Dictionary<string, object>
+                            {
+                                { "model", gl.model },
+                                { "dangerLevel", (int)gl.dangerLevel },
+                                { "deposits", gl.deposits },
+                                { "ore", gl.ore },
+                                { "lakes", gl.lakes },
+                                { "springs", gl.springs },
+                                { "relics", gl.relics },
+                                { "buildings", gl.buildings }
+                            });
+                        }
+                        else
+                        {
+                            if (gl.dangerLevel == DangerLevel.None || gl.dangerLevel == DangerLevel.Negative) undiscSmall++;
+                            else if (gl.dangerLevel == DangerLevel.Dangerous) undiscDangerous++;
+                            else if (gl.dangerLevel == DangerLevel.Forbidden) undiscForbidden++;
+                        }
+                    }
+                    var availDep = new List<string>();
+                    if (st.World.resourcesDeposits != null)
+                    {
+                        foreach (var kv in st.World.resourcesDeposits)
+                        {
+                            var dep = kv.Value;
+                            if (dep != null && dep.isAvailable && dep.isActive && dep.chargesLeft > 0)
+                                availDep.Add(dep.model);
+                        }
+                    }
+                    var availLakes = new List<string>();
+                    if (st.World.lakes != null)
+                    {
+                        foreach (var kv in st.World.lakes)
+                        {
+                            var lk = kv.Value;
+                            if (lk != null && lk.isAvailable && lk.hasAnyCharges && lk.chargesLeft > 0)
+                                availLakes.Add(lk.model);
+                        }
+                    }
+                    if (availDep.Count > 0 || availLakes.Count > 0)
+                    {
+                        discGlades.Add(new Dictionary<string, object>
+                        {
+                            { "model", "Available Field Resources" },
+                            { "dangerLevel", 0 },
+                            { "deposits", availDep },
+                            { "ore", new List<string>() },
+                            { "lakes", availLakes },
+                            { "springs", new List<string>() },
+                            { "relics", new List<object>() }
+                        });
+                    }
+                    root["glades"] = new Dictionary<string, object>
+                    {
+                        { "discovered", discGlades },
+                        { "undiscoveredCounts", new Dictionary<string, int> { { "small", undiscSmall }, { "dangerous", undiscDangerous }, { "forbidden", undiscForbidden } } }
+                    };
+                }
+            }
+            catch (Exception ex) { sectionErrors.Add("glades:" + ex.Message); RecordError("glades", ex); }
+
+            if (sectionErrors.Count > 0)
+            {
+                root["sectionErrors"] = sectionErrors;
+            }
+            return JsonConvert.SerializeObject(root, SafeJsonSettings);
+        }
+
+        private void OnApplicationQuit()
+        {
+            Shutdown();
+        }
+
+        private void OnDestroy()
+        {
+            Shutdown();
+        }
+
+        private void Shutdown()
+        {
+            _running = false;
+            try { if (_listener != null) _listener.Stop(); } catch { }
+        }
+    }
+}

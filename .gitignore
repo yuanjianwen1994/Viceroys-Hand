@@ -1,0 +1,9 @@
+.venv/
+dist/
+build/
+__pycache__/
+*.pyc
+.pytest_cache/
+data/game_db_live.json
+bridge/vendor/doorstop_win_release_4.6.0.zip
+*.spec.bak

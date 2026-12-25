@@ -1,0 +1,180 @@
+# 风暴之城-总督之手 (Viceroy's Hand)
+
+面向《风暴之城》（Against the Storm `v1.11.5R`）的**严格只读实时状态解析与数学优化决策辅助系统**。  
+提供零 Python 依赖的独立 Windows 桌面客户端（Qt 6 / PySide6）、置顶精简悬浮窗以及支持局域网副屏的实时网页控制台。
+
+> **设计红线 — 严格只读（Read-Only）**：绝不修改游戏存档或游戏进程内的任何数值、资源、声望与规则；只做“读取状态 + 数学规划求解 + 操作建议展示”。
+
+---
+
+## 一、系统架构与工作原理
+
+```mermaid
+flowchart LR
+    Game["《风暴之城》游戏进程<br/>Unity Mono (v1.11.5R)"] -->|"只读 500ms 采样<br/>(Doorstop v4 + AtsLiveBridge.dll)"| Bridge["本地环回只读端点<br/>http://127.0.0.1:27182"]
+    Save["Save.save / MetaSave.save<br/>(LocalLow 自动监听)"] --> Telemetry["TelemetryManager<br/>四态遥测状态机"]
+    Bridge -->|"/api/health, /api/state, /api/db"| Telemetry
+    Telemetry -->|"SettlementSnapshot"| Engine["AdvisorEngine 核心求解管线<br/>机制建模 · HiGHS LP · 风暴组合 · 评分器"]
+    Engine --> Qt["PySide6 (Qt 6) 桌面主界面<br/>置顶悬浮 / 一键装卸插件"]
+    Engine --> Web["QuietThreadingHTTPServer<br/>0.0.0.0:8765 局域网副屏"]
+```
+
+### 1.1 只读实时内存采集（C# 桥接插件）
+
+在 [`bridge/AtsLiveBridge.cs`](bridge/AtsLiveBridge.cs) 与 [`bridge/bridge_manager.py`](bridge/bridge_manager.py) 中实现：
+
+- **无侵入加载**：通过 **UnityDoorstop v4.6.0**（`winhttp.dll` + `doorstop_config.ini`）引导游戏加载轻量 DLL `AtsAdvisorBridge\AtsLiveBridge.dll`。安装前自动检测 `BepInEx` 或第三方 `winhttp.dll` 防止冲突，并记录 `.ats_advisor_manifest.json` 以便随时一键干净卸载。
+- **游戏主循环采样**：`Entrypoint.Start()` 挂载 `SceneManager.sceneLoaded`，创建隐藏常驻物体 `BridgeBehaviour`，每 **0.5 秒**在 `Update()` 中读取 `MainController.Instance` 与 `GameController.Instance.GameServices`：
+  - 局内状态：群落/难度/P1–P20 威望、季节与倒计时、声望/焦躁/敌意与各来源分解、物种人数/空闲/当前与目标满意度/偏袒、建筑工位与激活配方、仓库存货、消费/燃料权限、订单、疫腐囊肿与净化之火。
+  - **公平防剧透（Fair Play）**：空地扫描严格判断 `gl.wasDiscovered`，仅输出玩家视野内已探索的空地、资源点、矿脉与事件；未开雾空地绝不透视。
+- **本地只读 HTTP 输出**：监听 `127.0.0.1:27182`，仅提供三个只读 GET 接口：`/api/health`、`/api/state`、`/api/db`（将游戏运行时的真实 567+ 建筑、75+ 物品及本地化词典回传 Python 端缓存至 `game_db_live.json`）。
+
+### 1.2 四态遥测状态机（TelemetryManager）
+
+在 [`ats_advisor/telemetry.py`](ats_advisor/telemetry.py) 的 `TelemetryManager.poll()` 中根据实时插件与本地存档状态自动切换：
+
+| 数据源 `source` | 触发条件 | 网页 / 桌面端显示 |
+| :--- | :--- | :--- |
+| `live_bridge` | 插件健康且版本匹配 `EXPECTED_BRIDGE_VERSION`，局内实时采样 | `LIVE 500ms 实时直连`（主菜单无未完存档时显示 `LIVE 已连接 · 大地图/主菜单`） |
+| `live_menu_preview` | 插件健康但在主菜单/大地图，同时存在近期未完结 `Save.save` | `LIVE 已连接 · 主菜单（预览上次未完存档）` |
+| `save_fallback` | 插件版本过期（`bridgeOutdated`）或 15s 冻结（`bridge_frozen`） | `SAVE 存档回退模式（插件待重启更新 / 实时连接超时）` |
+| `save_file` | 未安装插件或游戏未运行时，基于文件大小与纳秒时间戳缓存 | `SAVE 存档自动监听模式` |
+
+---
+
+## 二、核心算法与数学求解过程
+
+所有游戏机制常数与公式均对照游戏程序集解析并在 `ats_advisor/` 中实现。在任意局势快照 $\mathcal{S}$ 下，单次全链路求解（`AdvisorEngine.analyze`）耗时约 **10~20 ms**。
+
+### 2.1 精确游戏机制模型（`ats_advisor/mechanics.py`）
+
+1. **物种声望阈值递增（`species_resolve_threshold`）**  
+   每次靠高满意度获得 1 整点声望后，该种族下一点声望阈值按腐化值（Decadence）递增（威望 $P \ge 15$ 时额外 `+1`）：
+   $$\theta_r(R_r) = \theta_{r,0} + \lfloor R_r \rfloor \cdot \left(d_r + \mathbb{I}[P \ge 15]\right) + \Delta\theta_r$$
+2. **满意度转声望速率（`species_rpm`）**  
+   对应游戏内 `ResolveReputationCalculator.CalculateReputationFor`，转换为每分钟声望（Reputation/min）：
+   $$\mathrm{RPM}_r = 60 \cdot \min\Big(r_{\max},\; \max\big(0,\; \rho_{\text{res}} \cdot \mathrm{Resolve}_r \cdot N_r \cdot \rho_{\text{pop}} \cdot \beta_r \cdot m_{\text{eff}}\big)\Big)$$
+   当人口 $N_r < N_{\min}$ 或 $\mathrm{Resolve}_r < \theta_r$ 时 $\mathrm{RPM}_r = 0$。
+3. **敌意分级与「焦躁降敌意陷阱」（`hostility_level_info` / `impatience_forecast`）**  
+   - 游戏敌意等级每 $100$ 点升一档（$L = \lfloor H / 100 \rfloor$）；风暴期每档附加基础 `-4` 满意度（狐狸免疫森林敌意惩罚）。
+   - 完成指令获得声望时会降低女王焦躁（正常 `-1.0`，威望 $P \ge 14$ 时 `-0.5`）；由于焦躁会抵消一部分敌意，若当前距下一敌意档位的缓冲小于减焦躁导致的敌意回弹量，系统将提前发出 `IMPATIENCE_TRAP` 警告，建议**风暴期暂缓交任务、等进入雨季再交付**。
+4. **燃料/食物续航与疫腐病预测**  
+   结合火塘燃料允许表、$P7$（食量 $\times 1.5$）、$P8$（燃料消耗 $\times 1.33$）和 $P11$（腐化速率 $\times 1.5$），计算剩余燃料/食物安全秒数及所需防腐站除疫员人数。
+
+### 2.2 HiGHS 线性规划供应链与派工求解（`ats_advisor/lp_optimizer.py`）
+
+在规划窗口 $H = 600\text{s}$（速率制）下，调用 `scipy.optimize.linprog(..., method="highs")` 联合求解工位指派、配方原料替代、燃料/食物消耗、服务需求满足、贸易变现与战略囤积。
+
+- **决策变量**：
+  - $w_{b,r,c} \in [0, W_b]$：在建筑 $b$ 运行配方 $r$（原料组合 $c$）的工人数，有效产出率计入雨朋克引擎 `+25%` 速度加成、种族舒适 tag `+10%` 双倍产出期望以及当前已开雾资源点/农田/矿脉约束；
+  - $f_g$：火塘可燃物 $g$ 的燃烧速率；
+  - $c^{\text{food}}_g$：居民基础饱腹食物消耗速率（优先消耗生食以保留高级复合食物冲击满意度）；
+  - $u_n \in [0, 1]$：物种对第 $n$ 项复杂食物/衣物/服务需求的满足比例；
+  - $s_g, k_g$：富余物资变现（乘以 $P10$ 交易系数）与建材/工具战略囤积速率；
+  - $\xi_{\text{food}}, \xi_{\text{fuel}}, \xi_{\text{blight}}, \xi_g \ge 0$：大罚项松弛变量（惩罚权重 $-400$ 至 $-50000$），**确保即便极度缺粮缺煤时 LP 依然 100% 可行**并精准指出短缺项。
+- **核心约束组 $A_{\mathrm{ub}} x \le b_{\mathrm{ub}}$**：
+  1. **总劳动力守恒**：$\sum_{b,r,c} w_{b,r,c} \le N_{\text{avail}}$（扣除守火人与正在处理空地事件的侦察员）；
+  2. **建筑工位上限**：$\sum_{r,c} w_{b,r,c} \le W_b,\quad \forall b$；
+  3. **物料流守恒**：对每种物资 $g$，所有生产配方消耗 + 燃烧 + 饱腹 + 需求消耗 + 变现 + 囤积 - 生产产出 - 松弛 $\le I_g / H$；
+  4. **生存硬约束**：热量总供给 $\ge$ 种群食物消耗速率、燃烧总时长 $\ge$ 火塘消耗速率、净化之火产出 $\ge$ 囊肿需求速率。
+- **瓶颈影子价格（Shadow Prices）**：  
+  求解完成后直接读取每个物资守恒约束 $\text{good}:g$ 的对偶乘子 $\pi_g$（过滤松弛边界数值产物 $\ge 40000$），归一化得到该物资的边际价值：
+  $$\lambda_g = \max\!\left(0,\; \frac{-\pi_g}{H} \times 100\right)$$
+  $\lambda_g$ 越高，说明多获得该物资越能显著抬升全村净目标（如工具/金属/特定建材）。
+
+### 2.3 反事实 LP 蓝图估值（`evaluate_blueprints`）
+
+对于蓝图三选一中的每张候选建筑 $b^*$，调用 `evaluate_candidate_building` 将 $b^*$ 作为虚拟已建建筑加入当前定居点，在完全相同的库存与劳动力约束下重跑一次 HiGHS LP：
+$$\Delta V(b^*) = V_{\text{LP}}(\mathcal{B} \cup \{b^*\}) - V_{\text{LP}}(\mathcal{B})$$
+随后在 [`ats_advisor/evaluators.py`](ats_advisor/evaluators.py) 中综合打分：
+$$\text{Score}(b^*) = 1.4\,\Delta V(b^*) + S_{\text{synergy}}(b^*) - P_{\text{afford}}(b^*)$$
+其中 $S_{\text{synergy}}$ 量化了物种复合食物/服务匹配人数、相对 `0` 星粗加工站的建材星级跃升、对高影子价 $\lambda_g$ 瓶颈资源的缓解、与已发现资源点的契合度以及建造成本缺口惩罚。
+
+### 2.4 风暴生存与微操组合求解（`ats_advisor/storm_solver.py`）
+
+1. **离散 $(k, r_{\text{fav}})$ 组合搜索**：  
+   $k$ 仅枚举「恰好将敌意降 1、2、… 个整数档所需的伐木工撤回人数」以及 $0$ 和全撤；$r_{\text{fav}}$ 枚举所有合法可偏袒物种（自动跳过蝙蝠等不可偏袒物种）。对每组 $(k, r_{\text{fav}})$ 调用 `project_species_resolve(..., season=2)` 预测风暴期各族满意度，按以下目标排序选出最优解：
+   $$J(k, r_{\text{fav}}) = -1000 \cdot N_{\text{leaving}} + 5 \cdot \min(\text{Resolve}_{\min}, 10) - 1.5\,k - 0.3\,\mathbb{I}[r_{\text{fav}} \neq \varnothing]$$
+   即**优先保住无人离村，其次拉高最低安全边际，同时尽可能少撤伐木工保留木材供给**。
+2. **火塘献祭兜底**：若全撤伐木工加偏袒仍有人在风暴跌破 `0`，按**海洋精华（-80/档）→ 煤炭（-60/档）→ 油（-50/档）→ 木材（-50/档）**顺序求解最小献祭档位。
+3. **非风暴期冲声望偏袒**：枚举 $r_{\text{fav}}$ 最大化全村总 $\mathrm{RPM}$，同时保证不被偏袒种族的目标满意度不跌入离村警戒线。
+
+### 2.5 出发前 0-1 背包规划（`MILP`）与全场景评分器（`ats_advisor/evaluators.py`）
+
+- **出发点背包规划**：使用 `scipy.optimize.milp`（`Bounds(0, 1)` 整数规划）在预算点数 $B$ 内求精确最优建筑/特性/物资携带组合；
+- **基石评价**：结合当前经济/敌意/时间窗口评分，并显式对比「**拒绝领取 +10 琥珀**」基准（低于基准时直接推荐拒绝拿钱）；
+- **其他场景**：商路琥珀/好感收益与来访商人套利（考虑 $P10$ 半价）、流民暴风雪前暂缓接收提示、空地开荒最佳雨季/晴季窗口与 $P19$ 琥珀税检查。
+
+---
+
+## 三、快速下载与使用（零 Python 环境）
+
+普通玩家**无需安装 Python**，直接前往 GitHub **Releases** 下载最新版本即可运行：
+
+1. **下载运行**：
+   - 下载单文件可执行程序 `Viceroys-Hand-v1.1.1-win64.exe`（或下载 `.zip` 解压得到中文命名的 `风暴之城-总督之手.exe`），双击启动。
+2. **安装只读实时插件**：
+   - 程序会自动从 Steam 注册表与 `libraryfolders.vdf` 定位《风暴之城》安装目录（若为自定义路径可点击「**选择游戏目录**」）。
+   - 在**未启动游戏时**点击「**一键安装实时插件**」，之后正常启动游戏；进入定居点后状态灯会变为绿色的 **`LIVE 500ms 实时直连`**。
+3. **单屏游玩 / 局域网副屏**：
+   - **单屏置顶**：点击右上角「**精简悬浮**」可切换为半置顶紧凑状态栏；也可点击「**最小化托盘**」后台常驻。
+   - **局域网副屏**：桌面端启动同时会在后台运行 `0.0.0.0:8765` 网页版，点击「**复制副屏地址**」并在平板/手机/第二台电脑浏览器中打开（首次启动时请在 Windows 防火墙弹窗允许**专用网络**访问）。
+   - 注：出于安全考虑，Doorstop 插件装卸与游戏目录修改接口（`/api/bridge/*`、`/api/game_dir`）仅限本机 `127.0.0.1` 调用。
+
+---
+
+## 四、目录结构、源码运行与自行构建
+
+```text
+├── ats_advisor/            # 核心决策引擎与服务端
+│   ├── config.py           # 路径探测、打包资源解析、环境变量与用户配置
+│   ├── game_db.py          # 游戏数值/中英双语词典加载与实时 DB 融合
+│   ├── telemetry.py        # 双模式实时桥接 + Save.save 四态状态机
+│   ├── mechanics.py        # 游戏核心公式（阈值、RPM、敌意、疫腐、P1-P20）
+│   ├── lp_optimizer.py     # HiGHS 线性规划供应链与影子价格求解器
+│   ├── storm_solver.py     # 风暴撤木工/偏袒/献祭/冲声望组合求解器
+│   ├── evaluators.py       # 蓝图/基石/指令/流民/商路/空地/MILP背包评估
+│   ├── advisor.py          # 统一汇总引擎与优先级预警生成
+│   ├── qt_app.py           # PySide6 (Qt 6) 桌面界面与精简悬浮模式
+│   ├── server.py           # QuietThreadingHTTPServer (0.0.0.0:8765) + SSE
+│   └── web/index.html      # 局域网副屏响应式网页端
+├── bridge/                 # C# UnityDoorstop 只读桥接插件及构建脚本
+├── data/                   # 已提取的 v1.11.5R 静态数据库与双语词表
+├── scripts/                # 数据提取脚本、图标生成与 PyInstaller 打包脚本
+├── tests/                  # Pytest 单元与端到端回归测试（24 项）
+├── run_advisor.py          # 统一入口（支持 --mode qt / web / hud / cli）
+└── viceroys_hand.spec      # PyInstaller 单文件打包配置
+```
+
+### 从源码运行与构建
+
+```powershell
+# 1. 创建虚拟环境并安装核心依赖
+python -m venv .venv
+.venv\Scripts\pip.exe install -r requirements.txt
+
+# 2. 启动 Qt 6 桌面版 + 后台 Web 服务
+.venv\Scripts\python.exe run_advisor.py --mode qt
+
+# 3. 命令行单次诊断输出
+.venv\Scripts\python.exe run_advisor.py --mode cli --once
+
+# 4. 运行单元测试
+.venv\Scripts\pip.exe install pytest
+.venv\Scripts\pytest.exe -v
+
+# 5. 重新打包独立单文件 .exe（需安装 pyinstaller & pillow）
+.venv\Scripts\pip.exe install pyinstaller pillow
+.venv\Scripts\python.exe scripts\build_exe.py
+```
+
+- **可选本地 AI 顾问（网页端 Q&A）**：支持对接任意 OpenAI 兼容 `/chat/completions` 接口（如 LM Studio），通过桌面端「设置与状态」页或环境变量配置：
+  - `ATS_LLM_URL`（默认 `http://127.0.0.1:1234/v1`）
+  - `ATS_LLM_MODEL`（默认 `google/gemma-4-e4b`）
+- **重新编译 C# 实时插件 (`AtsLiveBridge.dll`)**：修改 `bridge/AtsLiveBridge.cs` 后运行 `powershell -ExecutionPolicy Bypass -File bridge\build_bridge.ps1`（依赖游戏目录 `Managed/*.dll` 与 .NET Framework 4.x `csc.exe`）。
+
+---
+
+## 五、开源协议
+
+本项目主体代码基于 [MIT License](LICENSE) 开源；`bridge/vendor/doorstop_4.6.0/` 中附带的第三方预编译组件 **UnityDoorstop v4.6.0** 遵循其原有的 [LGPL-2.1 协议](bridge/vendor/doorstop_4.6.0/LICENSE)。

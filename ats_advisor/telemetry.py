@@ -1,0 +1,844 @@
+"""Dual-mode telemetry: Live Unity Doorstop Bridge + Save.save / MetaSave.save watcher."""
+from __future__ import annotations
+
+from dataclasses import replace
+import json
+import pathlib
+import time
+import urllib.request
+from typing import Any
+
+from ats_advisor.config import AdvisorConfig
+from ats_advisor.game_db import GameDB
+from bridge.bridge_manager import EXPECTED_BRIDGE_VERSION
+from ats_advisor.models import (
+    BlightState,
+    BlueprintPickState,
+    BuildingInstance,
+    CornerstonePickState,
+    EmbarkationState,
+    GladeInfo,
+    HostilityState,
+    NewcomerGroup,
+    OrderInfo,
+    RelicInfo,
+    SettlementSnapshot,
+    SpeciesState,
+    TraderVisitState,
+    TradeRouteOffer,
+)
+
+HOSTILITY_KEY_MAP = {
+    10: "Year",
+    20: "Glade",
+    30: "DangerousGlade",
+    40: "ForbiddenGlade",
+    50: "Villager",
+    70: "Woodcutter",
+    80: "BurningHearth",
+    90: "ReputationPenalty",
+    100: "NaturalResourceRemoved",
+    1000: "EffectsNegative",
+    1001: "EffectsPositive",
+}
+
+
+def _read_json_safe(path: pathlib.Path, retries: int = 3) -> dict[str, Any] | None:
+    if not path.exists():
+        return None
+    for i in range(retries):
+        try:
+            raw = path.read_text(encoding="utf-8-sig")
+            return json.loads(raw)
+        except Exception:
+            if i + 1 < retries:
+                time.sleep(0.05)
+    return None
+
+
+def _parse_allowed_fuels(val: Any) -> dict[str, bool]:
+    if isinstance(val, dict):
+        return {str(k): bool(v) for k, v in val.items()}
+    if isinstance(val, list):
+        all_fuels = ["[Mat Raw] Wood", "[Crafting] Coal", "[Crafting] Oil", "[Crafting] Sea Marrow", "[Mat Raw] Algae"]
+        allowed = {str(x) for x in val}
+        out = {f: (f in allowed) for f in all_fuels}
+        for f in allowed:
+            out[f] = True
+        return out
+    return {"[Mat Raw] Wood": True, "[Crafting] Coal": True, "[Crafting] Oil": True, "[Crafting] Sea Marrow": True}
+
+
+def _http_get_json(url: str, timeout: float = 0.35) -> dict[str, Any] | None:
+    try:
+        req = urllib.request.Request(url)
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            if resp.status == 200:
+                return json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return None
+    return None
+
+
+def _parse_buildings_from_dict(
+    bstate: dict[str, Any],
+    goods_map: dict[str, int],
+) -> tuple[list[BuildingInstance], list[int], float, list[RelicInfo]]:
+    instances: list[BuildingInstance] = []
+    hub_levels: list[int] = []
+    burning_left = 0.0
+    active_relics: list[RelicInfo] = []
+
+    def count_workers(arr: Any) -> int:
+        if not isinstance(arr, list):
+            return 0
+        return sum(1 for w in arr if isinstance(w, int) and w > 0)
+
+    def active_recipe_names(b: dict[str, Any]) -> list[str]:
+        out: list[str] = []
+        for r in b.get("recipes") or []:
+            if isinstance(r, dict) and r.get("active", True):
+                m = r.get("model")
+                if m:
+                    out.append(m)
+        return out
+
+    mapping = [
+        ("workshops", "workshop"),
+        ("camps", "camp"),
+        ("gathererHuts", "gatherer"),
+        ("fishingHuts", "fishing"),
+        ("farms", "farm"),
+        ("mines", "mine"),
+        ("rainCatchers", "rain_catcher"),
+        ("hearths", "hearth"),
+        ("houses", "house"),
+        ("institutions", "institution"),
+        ("blightPosts", "blight_post"),
+        ("storages", "storage"),
+        ("tradingPosts", "trading_post"),
+    ]
+    for key, cat in mapping:
+        for item in bstate.get(key) or []:
+            if not isinstance(item, dict):
+                continue
+            if item.get("finished") is False:
+                continue
+            workers = item.get("workers") or []
+            wcount = count_workers(workers)
+            engines = [int(e.get("level", 0)) for e in (item.get("engines") or []) if isinstance(e, dict)]
+            extra: dict[str, Any] = {}
+            if cat == "hearth":
+                hub = int(item.get("hubIndex", 0))
+                hub_levels.append(hub)
+                burning_left = max(burning_left, float(item.get("burningTimeLeft", 0.0)))
+                extra["hubIndex"] = hub
+                extra["corruption"] = float(item.get("corruption", 0.0))
+                extra["burningTimeLeft"] = float(item.get("burningTimeLeft", 0.0))
+                extra["sacrificeRecipes"] = [
+                    sr for sr in (item.get("sacrificeRecipes") or []) if isinstance(sr, dict)
+                ]
+            elif cat == "house":
+                extra["residents"] = len(item.get("residents") or [])
+                extra["bonusCapacity"] = int(item.get("bonusCapacity", 0))
+            elif cat == "blight_post":
+                extra["activeCysts"] = int((item.get("blight") or {}).get("activeCysts", 0))
+            instances.append(
+                BuildingInstance(
+                    id=int(item.get("id", 0)),
+                    model=str(item.get("model", "")),
+                    category=cat,
+                    workplaces=len(workers) if isinstance(workers, list) else 0,
+                    assigned_workers=wcount,
+                    active_recipes=active_recipe_names(item),
+                    rainpunk_unlocked=bool(item.get("rainpunkUnlocked", False)),
+                    engines=engines,
+                    extra=extra,
+                )
+            )
+
+    for r in bstate.get("relics") or []:
+        if not isinstance(r, dict):
+            continue
+        ri = RelicInfo(
+            id=int(r.get("id", 0)),
+            model=str(r.get("model", "")),
+            seen=bool(r.get("seen", True)),
+            investigation_started=bool(r.get("investigationStarted", False)),
+            investigation_finished=bool(r.get("investigationFinished", False)),
+            work_progress=float(r.get("workProgress", 0.0)),
+            decision_index=int(r.get("decisionIndex", -1)),
+        )
+        active_relics.append(ri)
+
+    return instances, hub_levels, burning_left, active_relics
+
+
+def parse_save_dict(
+    s: dict[str, Any],
+    db: GameDB,
+    meta: dict[str, Any] | None = None,
+    fair_play_mode: bool = True,
+) -> SettlementSnapshot:
+    cond = s.get("conditions") or {}
+    gp = s.get("gameplay") or {}
+    obj = s.get("gameObjectives") or {}
+    eng = s.get("engine") or {}
+    diff_name = str(cond.get("difficulty", "0 Normal"))
+    diff_info = db.get_difficulty(diff_name)
+
+    # Goods
+    goods_map: dict[str, int] = {}
+    raw_goods = ((s.get("goods") or {}).get("goods") or {}).get("goods") or []
+    for entry in raw_goods:
+        if isinstance(entry, dict) and "Key" in entry:
+            goods_map[entry["Key"]] = int(entry.get("Value", 0))
+
+    # Hostility
+    h_raw = s.get("hostility") or {}
+    h_sources: dict[str, dict[str, int]] = {}
+    for entry in h_raw.get("sources") or []:
+        if not isinstance(entry, dict):
+            continue
+        kname = HOSTILITY_KEY_MAP.get(int(entry.get("Key", 0)), str(entry.get("Key")))
+        val = entry.get("Value") or {}
+        h_sources[kname] = {
+            "points": int(val.get("points", 0)),
+            "amount": int(val.get("sourceAmount", 0)),
+        }
+    h_pts = int(h_raw.get("points", 0))
+    h_lvl = int(h_raw.get("level", 0))
+    pts_next = (h_lvl + 1) * 100
+    hostility = HostilityState(
+        points=h_pts,
+        level=h_lvl,
+        points_for_next_level=pts_next,
+        points_left_to_next=max(0, pts_next - h_pts),
+        multiplier=float(diff_info.get("hostilityMultiplier", 1.0)),
+        points_per_woodcutter=4,
+        points_per_villager=2,
+        sources=h_sources,
+    )
+
+    # Buildings
+    bstate = s.get("buildings") or {}
+    instances, hub_levels, burning_left, active_relics = _parse_buildings_from_dict(bstate, goods_map)
+    total_active_cysts = 0
+    hearth_corruption = 0.0
+    for bcat in ("houses", "workshops", "storages", "institutions", "farms", "mines", "rainCatchers", "blightPosts"):
+        for item in bstate.get(bcat) or []:
+            if isinstance(item, dict) and isinstance(item.get("blight"), dict):
+                total_active_cysts += int(item["blight"].get("activeCysts", 0))
+    for h in bstate.get("hearths") or []:
+        if isinstance(h, dict):
+            hearth_corruption = max(hearth_corruption, float(h.get("corruption", 0.0)))
+
+    blight_act = s.get("blightActivation") or {}
+    blight = BlightState(
+        is_blight_active=bool(cond.get("isBlightActive", False)),
+        cysts_active=bool(blight_act.get("active", False)),
+        active_cysts=total_active_cysts,
+        free_cysts=total_active_cysts,
+        corruption_per_sec=total_active_cysts * 0.16 * float(diff_info.get("blightRate", 1.0)),
+        hearth_corruption=hearth_corruption,
+        purging_fire_stock=goods_map.get("Purging Fire", 0),
+    )
+
+    # Actors & Species
+    actors = s.get("actors") or {}
+    villagers = actors.get("villagers") or []
+    cur_res = actors.get("currentRacesResolve") or {}
+    tgt_res = actors.get("targetRacesResolve") or {}
+    lv_prog = actors.get("leavingProgress") or {}
+    rep_gains = actors.get("racesReputationGains") or {}
+    species_map: dict[str, SpeciesState] = {}
+    for rname in cond.get("races") or list(cur_res.keys()):
+        rmodel = db.get_race(rname)
+        rvils = [v for v in villagers if isinstance(v, dict) and v.get("race") == rname and int(v.get("lossType", 0)) == 0]
+        idle_cnt = sum(1 for v in rvils if int(v.get("lastWorkId", 0)) <= 0)
+        homeless_cnt = sum(1 for v in rvils if int(v.get("house", 0)) <= 0)
+        gained = float(rep_gains.get(rname, 0.0))
+        dec = float(rmodel.get("decadence", 4.0)) + (1.0 if int(diff_info.get("prestige", 0)) >= 15 else 0.0)
+        thresh = int(round(float(rmodel.get("minResolveForReputation", 25)) + int(gained) * dec))
+        c_res = float(cur_res.get(rname, 0.0))
+        species_map[rname] = SpeciesState(
+            name=rname,
+            population=len(rvils),
+            idle=idle_cnt,
+            homeless=homeless_cnt,
+            current_resolve=c_res,
+            target_resolve=float(tgt_res.get(rname, c_res)),
+            min_resolve_for_rep=thresh,
+            reputation_gained=gained,
+            leaving_progress=float(lv_prog.get(rname, 0.0)),
+            is_leaving=c_res <= 0.0,
+            will_leave=float(tgt_res.get(rname, c_res)) <= 0.0,
+            can_be_favored=bool(rmodel.get("canBeFavored", True)),
+        )
+
+    # Blueprints
+    rep_rew = s.get("reputationRewards") or {}
+    cp = rep_rew.get("currentPick")
+    bp_pick = None
+    if isinstance(cp, dict) and cp.get("options"):
+        bp_pick = BlueprintPickState(
+            is_wild=bool(cp.get("isWild", False)),
+            options=[
+                {"building": str(o.get("building", "")), "set": str(o.get("set", ""))}
+                for o in cp["options"] if isinstance(o, dict)
+            ],
+            rerolls_left=int(rep_rew.get("currentRerolls", 0)),
+            extended_options=int(rep_rew.get("extendedOptions", 0)),
+            wild_picks_left=int(rep_rew.get("wildPicksLeft", 0)),
+        )
+
+    # Cornerstones
+    cs = s.get("cornerstones") or {}
+    cs_picks_raw = cs.get("currentPicks") or []
+    cs_options: list[str] = []
+    if cs_picks_raw and isinstance(cs_picks_raw[0], dict):
+        cs_options = [str(x) for x in (cs_picks_raw[0].get("options") or [])]
+    cs_pick = CornerstonePickState(
+        options=cs_options,
+        rerolls_left=int(cs.get("rerollsLeft", 0)),
+        declines_used=int(cs.get("declinesUsed", 0)),
+        active_cornerstones=[str(x) for x in (cs.get("activeCornerstones") or [])],
+    )
+
+    # Orders
+    orders: list[OrderInfo] = []
+    for o in (s.get("orders") or {}).get("currentOrders") or []:
+        if not isinstance(o, dict):
+            continue
+        orders.append(
+            OrderInfo(
+                id=int(o.get("id", 0)),
+                model=str(o.get("model", "")),
+                tier=str(o.get("tierModel", "")),
+                picked=bool(o.get("picked", False)),
+                is_failed=bool(o.get("isFailed", False)),
+                should_be_failable=bool(o.get("shouldBeFailable", False)),
+                time_left=float(o.get("timeLeft", 0.0)),
+                can_complete=False,
+                rewards=[str(r) for r in (o.get("rewards") or [])],
+                picks=list(o.get("picks") or []),
+            )
+        )
+
+    # Newcomers
+    nc = s.get("newcomers") or {}
+    nc_groups: list[NewcomerGroup] = []
+    for idx, g in enumerate(nc.get("current") or []):
+        if not isinstance(g, dict):
+            continue
+        gmap = {x["name"]: int(x.get("amount", 0)) for x in (g.get("goods") or []) if isinstance(x, dict) and "name" in x}
+        nc_groups.append(
+            NewcomerGroup(
+                index=idx,
+                races={str(k): int(v) for k, v in (g.get("races") or {}).items()},
+                goods=gmap,
+            )
+        )
+
+    # Trade & Trade Routes
+    tr = s.get("trade") or {}
+    vis = tr.get("visit")
+    trader_state = TraderVisitState()
+    if isinstance(vis, dict) and vis.get("trader"):
+        tgoods = {x["name"]: int(x.get("amount", 0)) for x in (vis.get("goods") or []) if isinstance(x, dict) and "name" in x}
+        trader_state = TraderVisitState(
+            present=float(vis.get("travelProgress", 0.0)) >= 0.999,
+            trader=str(vis.get("trader", "")),
+            travel_progress=float(vis.get("travelProgress", 0.0)),
+            arrival_time=float(vis.get("arrivalTime", 0.0)),
+            goods=tgoods,
+            offered_effects=list(vis.get("offeredEffects") or []),
+        )
+    routes: list[TradeRouteOffer] = []
+    for town in tr.get("tradeTowns") or []:
+        if not isinstance(town, dict):
+            continue
+        tid = int(town.get("id", 0))
+        tname = str(town.get("townName", f"Town {tid}"))
+        st_lvl = int(town.get("standingLevel", 0))
+        for off in town.get("offers") or []:
+            if not isinstance(off, dict):
+                continue
+            gd = off.get("good") or {}
+            routes.append(
+                TradeRouteOffer(
+                    town_id=tid,
+                    town_name=tname,
+                    standing_level=st_lvl,
+                    good_name=str(gd.get("name", "")),
+                    good_amount=int(gd.get("amount", 0)),
+                    price_amber=int(off.get("price", 0)),
+                    fuel_provisions=int(off.get("fuel", 0)),
+                    travel_time=float(off.get("travelTime", 0.0)),
+                    accepted=bool(off.get("accpeted", False)),
+                )
+            )
+
+    # Seasonal Effects
+    se_list: list[dict[str, Any]] = []
+    for k, v in ((s.get("seasonalEffects") or {}).get("effects") or {}).items():
+        if isinstance(v, dict):
+            se_list.append(v)
+
+    # Glades & available field deposits/lakes (Fair-Play Fog-of-War respected!)
+    disc_glades: list[GladeInfo] = []
+    undisc_counts = {"small": 0, "dangerous": 0, "forbidden": 0}
+    world_obj = s.get("world") or {}
+    for gl in world_obj.get("glades") or []:
+        if not isinstance(gl, dict):
+            continue
+        dl = int(gl.get("dangerLevel", 0))
+        if gl.get("wasDiscovered") or not fair_play_mode:
+            disc_glades.append(
+                GladeInfo(
+                    model=str(gl.get("model", "")),
+                    danger_level=dl,
+                    deposits=[str(x.get("model", x)) if isinstance(x, dict) else str(x) for x in (gl.get("deposits") or [])],
+                    ore=[str(x.get("model", x)) if isinstance(x, dict) else str(x) for x in (gl.get("ore") or [])],
+                    lakes=[str(x.get("model", x)) if isinstance(x, dict) else str(x) for x in (gl.get("lakes") or [])],
+                    springs=[str(x.get("model", x)) if isinstance(x, dict) else str(x) for x in (gl.get("springs") or [])],
+                    relics=list(gl.get("relics") or []),
+                )
+            )
+        else:
+            if dl <= 1:
+                undisc_counts["small"] += 1
+            elif dl == 2:
+                undisc_counts["dangerous"] += 1
+            else:
+                undisc_counts["forbidden"] += 1
+
+    # Also synthesize currently accessible field resources (isAvailable=True)
+    avail_deposits = [
+        str((x.get("Value") or {}).get("model", ""))
+        for x in (world_obj.get("resourcesDeposits") or [])
+        if isinstance(x, dict) and isinstance(x.get("Value"), dict)
+        and x["Value"].get("isAvailable") and x["Value"].get("isActive", True)
+        and int(x["Value"].get("chargesLeft", 1)) > 0
+    ]
+    avail_lakes = [
+        str((x.get("Value") or {}).get("model", ""))
+        for x in (world_obj.get("lakes") or [])
+        if isinstance(x, dict) and isinstance(x.get("Value"), dict)
+        and x["Value"].get("isAvailable") and x["Value"].get("hasAnyCharges", True)
+        and int(x["Value"].get("chargesLeft", 1)) > 0
+    ]
+    if avail_deposits or avail_lakes:
+        disc_glades.append(
+            GladeInfo(
+                model="Available Field Resources",
+                danger_level=0,
+                deposits=avail_deposits,
+                lakes=avail_lakes,
+            )
+        )
+
+    # Season progress calculation
+    season = int(gp.get("season", 0))
+    d_dur = float(gp.get("drizzleDuration", cond.get("baseDrizzleDuration", 240.0)))
+    c_dur = float(gp.get("clearanceDuration", cond.get("baseClearanceDuration", 240.0)))
+    s_dur = float(gp.get("stormDuration", cond.get("baseStormDuration", 120.0)))
+    cur_dur = [d_dur, c_dur, s_dur][min(2, max(0, season))]
+    gtime = float(eng.get("time", 0.0))
+    elapsed = max(0.0, gtime - float(gp.get("lastSeasonChange", gtime)))
+    s_prog = min(1.0, elapsed / max(1.0, cur_dur))
+    t_left = max(0.0, cur_dur - elapsed)
+
+    embark = parse_embarkation(meta, db) if meta else None
+
+    return SettlementSnapshot(
+        source="save_file",
+        mode="settlement",
+        timestamp_ms=int(time.time() * 1000),
+        version=str(s.get("version", "1.11.5R")),
+        biome=str(cond.get("biomeName", "Royal Woodlands")),
+        map_name=str(cond.get("mapName", "")),
+        difficulty=diff_name,
+        prestige=int(diff_info.get("prestige", 0)),
+        year=int(gp.get("year", 1)),
+        season=season,
+        quarter=int(gp.get("quarter", 0)),
+        season_progress=s_prog,
+        time_till_next_season=t_left,
+        drizzle_duration=d_dur,
+        clearance_duration=c_dur,
+        storm_duration=s_dur,
+        game_time=gtime,
+        time_scale=float(eng.get("timeScale", 1.0)),
+        finished=bool(obj.get("finished", False)),
+        has_won=bool(obj.get("hasWon", False)),
+        has_lost=bool(obj.get("hasLost", False)),
+        reputation=float(obj.get("reputation", 0.0)),
+        reputation_to_win=int(cond.get("reputationToWin", 14)),
+        impatience=float(obj.get("reputationPenalty", 0.0)),
+        impatience_limit=int(cond.get("reputationPenaltyToLoose", 14)),
+        impatience_per_sec=float(cond.get("reputationPenaltyPerSec", 0.005)) * float(obj.get("reputationPenaltyRate", 1.0)),
+        reputation_sources=[float(x) for x in (obj.get("reputationSources") or [0.0, 0.0, 0.0, 0.0])],
+        hostility=hostility,
+        blight=blight,
+        species=species_map,
+        favorite_race=actors.get("favoriteRace"),
+        consumption_permits=dict(actors.get("consumptionPermits") or {}),
+        raw_food_permits=dict(actors.get("rawFoodConsumptionPermits") or {}),
+        allowed_fuels=_parse_allowed_fuels((s.get("prefs") or {}).get("allowedFuels")),
+        goods=goods_map,
+        buildings=instances,
+        unlocked_buildings=[str(x) for x in ((s.get("content") or {}).get("buildings") or [])],
+        building_recipes=dict(bstate.get("recipes") or {}),
+        blueprint_pick=bp_pick,
+        cornerstone_pick=cs_pick,
+        orders=orders,
+        newcomers=nc_groups,
+        trader=trader_state,
+        trade_routes=routes,
+        seasonal_effects=se_list,
+        discovered_glades=disc_glades,
+        undiscovered_glades=undisc_counts,
+        active_relics=active_relics,
+        hub_levels=hub_levels,
+        hearth_burning_time_left=burning_left,
+        embarkation=embark,
+    )
+
+
+def parse_embarkation(meta: dict[str, Any], db: GameDB) -> EmbarkationState | None:
+    eb = meta.get("embarkBonuses")
+    if not isinstance(eb, dict):
+        return None
+    gc = meta.get("gameConditions") or {}
+    perks = meta.get("perks") or {}
+    base_pts = 4 + int(perks.get("bonusPreparationPoints", 0))
+    return EmbarkationState(
+        caravans=list(eb.get("caravans") or []),
+        goods_options=list(eb.get("goodsOptions") or []),
+        buildings_options=list(eb.get("buildingsOptions") or []),
+        effects_options=list(eb.get("effectsOptions") or []),
+        budget_points=max(2, base_pts),
+        difficulty=str(gc.get("difficulty", "0 Normal")),
+        biome=str(gc.get("biome", "Royal Woodlands")),
+    )
+
+
+def parse_live_dto(dto: dict[str, Any], db: GameDB, meta: dict[str, Any] | None = None) -> SettlementSnapshot:
+    mode = dto.get("mode", "world_or_menu")
+    if mode != "settlement":
+        embark = parse_embarkation(dto if "embarkBonuses" in dto else (meta or {}), db)
+        return SettlementSnapshot(
+            source="live_bridge",
+            mode=mode,
+            timestamp_ms=int(dto.get("timestamp", time.time() * 1000)),
+            embarkation=embark,
+        )
+
+    cond = dto.get("conditions") or {}
+    cal = dto.get("calendar") or {}
+    obj = dto.get("objectives") or {}
+    h_raw = dto.get("hostility") or {}
+    bl_raw = dto.get("blight") or {}
+    diff_name = str(cond.get("difficulty", "0 Normal"))
+    diff_info = db.get_difficulty(diff_name)
+
+    goods_map = {str(k): int(v) for k, v in (dto.get("goods") or {}).items()}
+    hostility = HostilityState(
+        points=int(h_raw.get("points", 0)),
+        level=int(h_raw.get("level", 0)),
+        points_for_next_level=int(h_raw.get("pointsForNextLevel", 100)),
+        points_left_to_next=int(h_raw.get("pointsLeftToNextLevel", 100)),
+        multiplier=float(h_raw.get("multiplier", diff_info.get("hostilityMultiplier", 1.0))),
+        points_per_woodcutter=int(h_raw.get("pointsPerWoodcutter", 4)),
+        points_per_villager=int(h_raw.get("pointsPerVillager", 2)),
+        sources=dict(h_raw.get("sources") or {}),
+    )
+
+    bstate = dto.get("buildings") or {}
+    instances, hub_levels, burning_left, active_relics = _parse_buildings_from_dict(bstate, goods_map)
+    hearth_corruption = max([float(b.extra.get("corruption", 0.0)) for b in instances if b.category == "hearth"], default=0.0)
+
+    blight = BlightState(
+        is_blight_active=bool(cond.get("isBlightActive", False)),
+        cysts_active=bool(bl_raw.get("cystsActive", False)),
+        active_cysts=int(bl_raw.get("activeCysts", 0)),
+        free_cysts=int(bl_raw.get("freeCysts", 0)),
+        corruption_per_sec=float(bl_raw.get("corruptionPerSec", 0.0)),
+        predicted_pct=float(bl_raw.get("predictedPct", 0.0)),
+        hearth_corruption=hearth_corruption,
+        purging_fire_stock=goods_map.get("Purging Fire", 0),
+    )
+
+    species_map: dict[str, SpeciesState] = {}
+    for rname, sv in (dto.get("species") or {}).items():
+        if not isinstance(sv, dict):
+            continue
+        species_map[rname] = SpeciesState(
+            name=rname,
+            population=int(sv.get("population", 0)),
+            idle=int(sv.get("idle", 0)),
+            homeless=int(sv.get("homeless", 0)),
+            current_resolve=float(sv.get("currentResolve", 0.0)),
+            target_resolve=float(sv.get("targetResolve", 0.0)),
+            min_resolve_for_rep=int(sv.get("minResolveForReputation", 25)),
+            reputation_gained=float(sv.get("reputationGain", 0.0)),
+            leaving_progress=float(sv.get("leavingProgress", 0.0)),
+            leaving_time_left=float(sv.get("leavingTimeLeft", 0.0)),
+            is_leaving=bool(sv.get("isLeaving", False)),
+            will_leave=bool(sv.get("willLeave", False)),
+            can_be_favored=bool(sv.get("canBeFavored", True)),
+            needs_impact=dict(sv.get("needsImpact") or {}),
+        )
+
+    rep_rew = dto.get("reputationRewards") or {}
+    cp = rep_rew.get("currentPick")
+    bp_pick = None
+    if isinstance(cp, dict) and cp.get("options"):
+        bp_pick = BlueprintPickState(
+            is_wild=bool(cp.get("isWild", False)),
+            options=[{"building": str(o.get("building", "")), "set": str(o.get("set", ""))} for o in cp["options"] if isinstance(o, dict)],
+            rerolls_left=int(rep_rew.get("currentRerolls", 0)),
+            extended_options=int(rep_rew.get("extendedOptions", 0)),
+            wild_picks_left=int(rep_rew.get("wildPicksLeft", 0)),
+        )
+
+    cs = dto.get("cornerstones") or {}
+    cs_picks_raw = cs.get("currentPicks") or []
+    cs_options = [str(x) for x in cs_picks_raw[0].get("options", [])] if cs_picks_raw and isinstance(cs_picks_raw[0], dict) else []
+    cs_pick = CornerstonePickState(
+        options=cs_options,
+        rerolls_left=int(cs.get("rerollsLeft", 0)),
+        declines_used=int(cs.get("declinesUsed", 0)),
+        active_cornerstones=[str(x) for x in (cs.get("activeCornerstones") or [])],
+    )
+
+    orders = [
+        OrderInfo(
+            id=int(o.get("id", 0)),
+            model=str(o.get("model", "")),
+            tier=str(o.get("tierModel", "")),
+            picked=bool(o.get("picked", False)),
+            is_failed=bool(o.get("isFailed", False)),
+            should_be_failable=bool(o.get("shouldBeFailable", False)),
+            time_left=float(o.get("timeLeft", 0.0)),
+            can_complete=bool(o.get("canComplete", False)),
+            rewards=[str(r) for r in (o.get("rewards") or [])],
+            picks=list(o.get("picks") or []),
+        )
+        for o in (dto.get("orders") or []) if isinstance(o, dict)
+    ]
+
+    nc = dto.get("newcomers") or {}
+    nc_groups = [
+        NewcomerGroup(
+            index=idx,
+            races={str(k): int(v) for k, v in (g.get("races") or {}).items()},
+            goods={x["name"]: int(x.get("amount", 0)) for x in (g.get("goods") or []) if isinstance(x, dict) and "name" in x},
+        )
+        for idx, g in enumerate(nc.get("current") or []) if isinstance(g, dict)
+    ]
+
+    tr = dto.get("trade") or {}
+    vis = tr.get("visit")
+    trader_state = TraderVisitState()
+    if isinstance(vis, dict) and vis.get("trader"):
+        trader_state = TraderVisitState(
+            present=float(vis.get("travelProgress", 0.0)) >= 0.999,
+            trader=str(vis.get("trader", "")),
+            travel_progress=float(vis.get("travelProgress", 0.0)),
+            arrival_time=float(vis.get("arrivalTime", 0.0)),
+            goods={x["name"]: int(x.get("amount", 0)) for x in (vis.get("goods") or []) if isinstance(x, dict) and "name" in x},
+            offered_effects=list(vis.get("offeredEffects") or []),
+        )
+    routes: list[TradeRouteOffer] = []
+    for town in tr.get("tradeTowns") or []:
+        if not isinstance(town, dict):
+            continue
+        tid = int(town.get("id", 0))
+        tname = str(town.get("townName", f"Town {tid}"))
+        st_lvl = int(town.get("standingLevel", 0))
+        for off in town.get("offers") or []:
+            if not isinstance(off, dict):
+                continue
+            gd = off.get("good") or {}
+            routes.append(
+                TradeRouteOffer(
+                    town_id=tid, town_name=tname, standing_level=st_lvl,
+                    good_name=str(gd.get("name", "")), good_amount=int(gd.get("amount", 0)),
+                    price_amber=int(off.get("price", 0)), fuel_provisions=int(off.get("fuel", 0)),
+                    travel_time=float(off.get("travelTime", 0.0)), accepted=bool(off.get("accpeted", False)),
+                )
+            )
+
+    se_list = [v for v in ((dto.get("seasonalEffects") or {}).get("effects") or {}).values() if isinstance(v, dict)]
+    gl_raw = dto.get("glades") or {}
+    disc_glades = [
+        GladeInfo(
+            model=str(g.get("model", "")),
+            danger_level=int(g.get("dangerLevel", 0)),
+            deposits=[str(x.get("model", x)) if isinstance(x, dict) else str(x) for x in (g.get("deposits") or [])],
+            ore=[str(x.get("model", x)) if isinstance(x, dict) else str(x) for x in (g.get("ore") or [])],
+            lakes=[str(x.get("model", x)) if isinstance(x, dict) else str(x) for x in (g.get("lakes") or [])],
+            springs=[str(x.get("model", x)) if isinstance(x, dict) else str(x) for x in (g.get("springs") or [])],
+            relics=list(g.get("relics") or []),
+        )
+        for g in (gl_raw.get("discovered") or []) if isinstance(g, dict)
+    ]
+
+    return SettlementSnapshot(
+        source="live_bridge",
+        mode="settlement",
+        timestamp_ms=int(dto.get("timestamp", time.time() * 1000)),
+        biome=str(cond.get("biomeName", "Royal Woodlands")),
+        map_name=str(cond.get("mapName", "")),
+        difficulty=diff_name,
+        prestige=int(cond.get("prestige", diff_info.get("prestige", 0))),
+        year=int(cal.get("year", 1)),
+        season=int(cal.get("season", 0)),
+        quarter=int(cal.get("quarter", 0)),
+        season_progress=float(cal.get("seasonProgress", 0.0)),
+        time_till_next_season=float(cal.get("timeTillNextSeasonChange", 240.0)),
+        drizzle_duration=float(cond.get("baseDrizzleDuration", 240.0)),
+        clearance_duration=float(cond.get("baseClearanceDuration", 240.0)),
+        storm_duration=float(cond.get("baseStormDuration", 120.0)),
+        game_time=float(cal.get("gameTime", 0.0)),
+        time_scale=float(cal.get("timeScale", 1.0)),
+        finished=bool(obj.get("finished", False)),
+        has_won=bool(obj.get("hasWon", False)),
+        has_lost=bool(obj.get("hasLost", False)),
+        reputation=float(obj.get("reputation", 0.0)),
+        reputation_to_win=int(cond.get("reputationToWin", 14)),
+        impatience=float(obj.get("reputationPenalty", 0.0)),
+        impatience_limit=int(cond.get("reputationPenaltyToLoose", 14)),
+        impatience_per_sec=float(obj.get("reputationPenaltyPerSec", 0.005)),
+        reputation_sources=[float(x) for x in (obj.get("reputationSources") or [0.0, 0.0, 0.0, 0.0])],
+        hostility=hostility,
+        blight=blight,
+        species=species_map,
+        favorite_race=dto.get("favoriteRace"),
+        consumption_permits=dict(dto.get("consumptionPermits") or {}),
+        raw_food_permits=dict(dto.get("rawFoodConsumptionPermits") or {}),
+        allowed_fuels=_parse_allowed_fuels((dto.get("prefs") or {}).get("allowedFuels")),
+        goods=goods_map,
+        buildings=instances,
+        unlocked_buildings=[str(x) for x in ((dto.get("content") or {}).get("buildings") or [])],
+        building_recipes=dict(bstate.get("recipes") or {}),
+        blueprint_pick=bp_pick,
+        cornerstone_pick=cs_pick,
+        orders=orders,
+        newcomers=nc_groups,
+        trader=trader_state,
+        trade_routes=routes,
+        seasonal_effects=se_list,
+        discovered_glades=disc_glades,
+        undiscovered_glades=dict(gl_raw.get("undiscoveredCounts") or {}),
+        active_relics=active_relics,
+        hub_levels=hub_levels,
+        hearth_burning_time_left=burning_left,
+        embarkation=parse_embarkation(meta, db) if meta else None,
+    )
+
+
+class TelemetryManager:
+    def __init__(self, config: AdvisorConfig, db: GameDB) -> None:
+        self.config = config
+        self.db = db
+        self._live_db_synced = False
+        self._last_save_sig: tuple[int, int, int, int] | None = None
+        self._cached_save_snapshot: SettlementSnapshot | None = None
+        self._cached_meta: dict[str, Any] | None = None
+        self._last_live_ts: int = 0
+        self._last_live_change_wall: float = 0.0
+
+    def _active_recent_save(self, max_age_sec: float = 14400.0) -> SettlementSnapshot | None:
+        save_path = self.config.save_dir / "Save.save"
+        if not save_path.exists():
+            return None
+        try:
+            age = time.time() - save_path.stat().st_mtime
+        except OSError:
+            return None
+        if age > max_age_sec:
+            return None
+        save_snap = self._read_save_snapshot()
+        if save_snap is not None and save_snap.mode == "settlement" and not save_snap.finished:
+            return save_snap
+        return None
+
+    def poll(self) -> SettlementSnapshot | None:
+        # 1. Try Live Bridge first (sub-second live telemetry)
+        health = _http_get_json(f"{self.config.live_bridge_url}/api/health", timeout=0.35)
+        live_state = _http_get_json(f"{self.config.live_bridge_url}/api/state", timeout=0.35)
+        if live_state and isinstance(live_state, dict) and live_state.get("mode") in ("settlement", "world_or_menu"):
+            if not self._live_db_synced:
+                live_db = _http_get_json(f"{self.config.live_bridge_url}/api/db", timeout=1.0)
+                if live_db and self.db.merge_live_db(live_db):
+                    self._live_db_synced = True
+
+            ts = int(live_state.get("timestamp") or 0)
+            now_wall = time.monotonic()
+            if ts != self._last_live_ts:
+                self._last_live_ts = ts
+                self._last_live_change_wall = now_wall
+            bridge_frozen = bool(self._last_live_change_wall > 0 and (now_wall - self._last_live_change_wall) > 15.0)
+            bridge_ver = str(health.get("bridgeVersion") or "") if isinstance(health, dict) else ""
+            bridge_outdated = bool(health and bridge_ver != EXPECTED_BRIDGE_VERSION)
+
+            meta = _read_json_safe(self.config.save_dir / "MetaSave.save")
+            snap = parse_live_dto(live_state, self.db, meta=meta)
+
+            # Outdated or frozen bridge: fall back to active recent save
+            if bridge_frozen or bridge_outdated:
+                active_save = self._active_recent_save()
+                if active_save is not None:
+                    return replace(active_save, source="save_fallback")
+
+            # Healthy live bridge in Main Menu / World Map: optionally preview unfinished save cleanly
+            if snap.mode == "world_or_menu":
+                active_save = self._active_recent_save()
+                if active_save is not None:
+                    return replace(active_save, source="live_menu_preview")
+                if snap.embarkation is None:
+                    save_snap = self._read_save_snapshot()
+                    if save_snap is not None:
+                        return save_snap
+            return snap
+
+        # 2. Fallback: Save.save + MetaSave.save watcher (zero-install mode)
+        self._live_db_synced = False
+        return self._read_save_snapshot()
+
+    def _read_save_snapshot(self) -> SettlementSnapshot | None:
+        save_path = self.config.save_dir / "Save.save"
+        meta_path = self.config.save_dir / "MetaSave.save"
+        s_stat = save_path.stat() if save_path.exists() else None
+        m_stat = meta_path.stat() if meta_path.exists() else None
+        sig = (
+            s_stat.st_mtime_ns if s_stat else 0,
+            s_stat.st_size if s_stat else 0,
+            m_stat.st_mtime_ns if m_stat else 0,
+            m_stat.st_size if m_stat else 0,
+        )
+        if self._cached_save_snapshot is not None and sig == self._last_save_sig:
+            return self._cached_save_snapshot
+
+        meta = _read_json_safe(meta_path)
+        self._cached_meta = meta
+        s = _read_json_safe(save_path)
+        if s is not None:
+            snap = parse_save_dict(s, self.db, meta=meta, fair_play_mode=self.config.fair_play_mode)
+            self._cached_save_snapshot = snap
+            self._last_save_sig = sig
+            return snap
+        if meta is not None:
+            snap = SettlementSnapshot(
+                source="save_file",
+                mode="world_or_menu",
+                timestamp_ms=int(time.time() * 1000),
+                embarkation=parse_embarkation(meta, self.db),
+            )
+            self._cached_save_snapshot = snap
+            self._last_save_sig = sig
+            return snap
+        return None
