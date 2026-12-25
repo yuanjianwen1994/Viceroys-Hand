@@ -4,6 +4,8 @@
 提供零 Python 依赖的独立 Windows 桌面客户端（Qt 6 / PySide6）、置顶精简悬浮窗以及支持局域网副屏的实时网页控制台。
 
 > **设计红线 — 严格只读（Read-Only）**：绝不修改游戏存档或游戏进程内的任何数值、资源、声望与规则；只做“读取状态 + 数学规划求解 + 操作建议展示”。
+>
+> **无需接入大模型（LLM）即可使用全部完整功能**：本工具的全部核心能力——包括 **500ms 实时状态读取、危机预警、HiGHS 线性规划最优派工、资源瓶颈影子价格、反事实 LP 蓝图估值、风暴微操组合求解与出发前 0-1 背包规划**——均由本地精确数值算法与运筹学求解器纯离线完成（单次求解约 10–20 ms），**不依赖 LLM、不需要 API Key、不需要联网、也不需要独立显卡**。网页端右下角的“本地 AI 顾问 Q&A”仅作为完全可选的附加闲聊问答扩展，不配置不会影响任何实时读取、推荐与求解功能。
 
 ---
 
@@ -44,72 +46,121 @@ flowchart LR
 
 ## 二、核心算法与数学求解过程
 
-所有游戏机制常数与公式均对照游戏程序集解析并在 `ats_advisor/` 中实现。在任意局势快照 $\mathcal{S}$ 下，单次全链路求解（`AdvisorEngine.analyze`）耗时约 **10~20 ms**。
+所有游戏机制常数与公式均对照游戏程序集解析并在 `ats_advisor/` 中实现。在任意局势快照 $`\mathcal{S}`$ 下，单次全链路求解（`AdvisorEngine.analyze`）由纯数学算法本地完成，耗时约 **10~20 ms**（无需调用任何 LLM）。
 
 ### 2.1 精确游戏机制模型（`ats_advisor/mechanics.py`）
 
 1. **物种声望阈值递增（`species_resolve_threshold`）**  
-   每次靠高满意度获得 1 整点声望后，该种族下一点声望阈值按腐化值（Decadence）递增（威望 $P \ge 15$ 时额外 `+1`）：
-   $$\theta_r(R_r) = \theta_{r,0} + \lfloor R_r \rfloor \cdot \left(d_r + \mathbb{I}[P \ge 15]\right) + \Delta\theta_r$$
+   每次靠高满意度获得 1 整点声望后，该种族下一点声望阈值按腐化值（Decadence）递增（威望 P15 及以上额外 `+1`）：
+
+```math
+\theta_r(R_r) = \theta_{r,0} + \lfloor R_r \rfloor \cdot \left(d_r + \mathbb{I}[P \ge 15]\right) + \Delta\theta_r
+```
+
 2. **满意度转声望速率（`species_rpm`）**  
    对应游戏内 `ResolveReputationCalculator.CalculateReputationFor`，转换为每分钟声望（Reputation/min）：
-   $$\mathrm{RPM}_r = 60 \cdot \min\Big(r_{\max},\; \max\big(0,\; \rho_{\text{res}} \cdot \mathrm{Resolve}_r \cdot N_r \cdot \rho_{\text{pop}} \cdot \beta_r \cdot m_{\text{eff}}\big)\Big)$$
-   当人口 $N_r < N_{\min}$ 或 $\mathrm{Resolve}_r < \theta_r$ 时 $\mathrm{RPM}_r = 0$。
+
+```math
+\mathrm{RPM}_r = 60 \cdot \min\!\Big(r_{\max},\; \max\!\big(0,\; \rho_{\text{res}} \cdot \mathrm{Resolve}_r \cdot N_r \cdot \rho_{\text{pop}} \cdot \beta_r \cdot m_{\text{eff}}\big)\Big)
+```
+
+   当人口 $`N_r < N_{\min}`$ 或 $`\mathrm{Resolve}_r < \theta_r`$ 时 $`\mathrm{RPM}_r = 0`$。
+
 3. **敌意分级与「焦躁降敌意陷阱」（`hostility_level_info` / `impatience_forecast`）**  
-   - 游戏敌意等级每 $100$ 点升一档（$L = \lfloor H / 100 \rfloor$）；风暴期每档附加基础 `-4` 满意度（狐狸免疫森林敌意惩罚）。
-   - 完成指令获得声望时会降低女王焦躁（正常 `-1.0`，威望 $P \ge 14$ 时 `-0.5`）；由于焦躁会抵消一部分敌意，若当前距下一敌意档位的缓冲小于减焦躁导致的敌意回弹量，系统将提前发出 `IMPATIENCE_TRAP` 警告，建议**风暴期暂缓交任务、等进入雨季再交付**。
+   - 游戏敌意等级每 100 点升一档（ $`L = \lfloor H / 100 \rfloor`$ ）；风暴期每档附加基础 `-4` 满意度（狐狸免疫森林敌意惩罚）。
+   - 完成指令获得声望时会降低女王焦躁（正常 `-1.0`，威望 P14 及以上 `-0.5`）；由于焦躁会抵消一部分敌意，若当前距下一敌意档位的缓冲小于减焦躁导致的敌意回弹量，系统将提前发出 `IMPATIENCE_TRAP` 警告，建议**风暴期暂缓交任务、等进入雨季再交付**。
+
 4. **燃料/食物续航与疫腐病预测**  
-   结合火塘燃料允许表、$P7$（食量 $\times 1.5$）、$P8$（燃料消耗 $\times 1.33$）和 $P11$（腐化速率 $\times 1.5$），计算剩余燃料/食物安全秒数及所需防腐站除疫员人数。
+   结合火塘燃料允许表、P7（食量 `×1.5`）、P8（燃料消耗 `×1.33`）和 P11（腐化速率 `×1.5`），计算剩余燃料/食物安全秒数及所需防腐站除疫员人数。
 
 ### 2.2 HiGHS 线性规划供应链与派工求解（`ats_advisor/lp_optimizer.py`）
 
-在规划窗口 $H = 600\text{s}$（速率制）下，调用 `scipy.optimize.linprog(..., method="highs")` 联合求解工位指派、配方原料替代、燃料/食物消耗、服务需求满足、贸易变现与战略囤积。
+在规划窗口 $`H = 600\text{s}`$（速率制）下，调用 `scipy.optimize.linprog(..., method="highs")` 联合求解工位指派、配方原料替代、燃料/食物消耗、服务需求满足、贸易变现与战略囤积。
 
 - **决策变量**：
-  - $w_{b,r,c} \in [0, W_b]$：在建筑 $b$ 运行配方 $r$（原料组合 $c$）的工人数，有效产出率计入雨朋克引擎 `+25%` 速度加成、种族舒适 tag `+10%` 双倍产出期望以及当前已开雾资源点/农田/矿脉约束；
-  - $f_g$：火塘可燃物 $g$ 的燃烧速率；
-  - $c^{\text{food}}_g$：居民基础饱腹食物消耗速率（优先消耗生食以保留高级复合食物冲击满意度）；
-  - $u_n \in [0, 1]$：物种对第 $n$ 项复杂食物/衣物/服务需求的满足比例；
-  - $s_g, k_g$：富余物资变现（乘以 $P10$ 交易系数）与建材/工具战略囤积速率；
-  - $\xi_{\text{food}}, \xi_{\text{fuel}}, \xi_{\text{blight}}, \xi_g \ge 0$：大罚项松弛变量（惩罚权重 $-400$ 至 $-50000$），**确保即便极度缺粮缺煤时 LP 依然 100% 可行**并精准指出短缺项。
-- **核心约束组 $A_{\mathrm{ub}} x \le b_{\mathrm{ub}}$**：
-  1. **总劳动力守恒**：$\sum_{b,r,c} w_{b,r,c} \le N_{\text{avail}}$（扣除守火人与正在处理空地事件的侦察员）；
-  2. **建筑工位上限**：$\sum_{r,c} w_{b,r,c} \le W_b,\quad \forall b$；
-  3. **物料流守恒**：对每种物资 $g$，所有生产配方消耗 + 燃烧 + 饱腹 + 需求消耗 + 变现 + 囤积 - 生产产出 - 松弛 $\le I_g / H$；
-  4. **生存硬约束**：热量总供给 $\ge$ 种群食物消耗速率、燃烧总时长 $\ge$ 火塘消耗速率、净化之火产出 $\ge$ 囊肿需求速率。
+  - $`w_{b,r,c} \in [0, W_b]`$ ：在建筑 $`b`$ 运行配方 $`r`$（原料组合 $`c`$ ）的工人数，有效产出率计入雨朋克引擎 `+25%` 速度加成、种族舒适标签 `+10%` 双倍产出期望以及当前已开雾资源点/农田/矿脉约束；
+  - $`f_g`$ ：火塘可燃物 $`g`$ 的燃烧速率；
+  - $`c^{\text{food}}_g`$ ：居民基础饱腹食物消耗速率（优先消耗生食以保留高级复合食物冲击满意度）；
+  - $`u_n \in [0, 1]`$ ：物种对第 $`n`$ 项复杂食物/衣物/服务需求的满足比例；
+  - $`s_g, k_g`$ ：富余物资变现（乘以 P10 交易系数）与建材/工具战略囤积速率；
+  - $`\xi_{\text{food}}, \xi_{\text{fuel}}, \xi_{\text{blight}}, \xi_g \ge 0`$ ：大罚项松弛变量（惩罚权重 `-400` 至 `-50000`），**确保即便极度缺粮缺煤时 LP 依然 100% 可行**并精准指出短缺项。
+- **核心约束组** $`A_{\mathrm{ub}} x \le b_{\mathrm{ub}}`$ ：
+
+1. **总劳动力守恒**（扣除守火人与正在处理空地事件的侦察员）：
+
+```math
+\sum_{b,r,c} w_{b,r,c} \le N_{\text{avail}}
+```
+
+2. **建筑工位上限**：
+
+```math
+\sum_{r,c} w_{b,r,c} \le W_b, \quad \forall b
+```
+
+3. **物料流守恒**（对每种物资 $`g`$，总消耗速率减去总产出与松弛速率不超过当前库存折算供给率）：
+
+```math
+\text{Consume}_g(w, f, c^{\text{food}}, u, s, k) - \text{Produce}_g(w) - \xi_g \le \frac{I_g}{H}, \quad \forall g
+```
+
+4. **生存硬约束**：热量总供给 $`\ge`$ 种群食物消耗速率、燃烧总时长 $`\ge`$ 火塘消耗速率、净化之火产出 $`\ge`$ 囊肿需求速率。
+
 - **瓶颈影子价格（Shadow Prices）**：  
-  求解完成后直接读取每个物资守恒约束 $\text{good}:g$ 的对偶乘子 $\pi_g$（过滤松弛边界数值产物 $\ge 40000$），归一化得到该物资的边际价值：
-  $$\lambda_g = \max\!\left(0,\; \frac{-\pi_g}{H} \times 100\right)$$
-  $\lambda_g$ 越高，说明多获得该物资越能显著抬升全村净目标（如工具/金属/特定建材）。
+  求解完成后直接读取每个物资守恒约束 `good:g` 的对偶乘子 $`\pi_g`$（过滤松弛边界数值产物 $`\ge 40000`$ ），归一化得到该物资的边际价值：
+
+```math
+\lambda_g = \max\!\left(0,\; \frac{-\pi_g}{H} \times 100\right)
+```
+
+  $`\lambda_g`$ 越高，说明多获得该物资越能显著抬升全村净目标（如工具/金属/特定建材）。
 
 ### 2.3 反事实 LP 蓝图估值（`evaluate_blueprints`）
 
-对于蓝图三选一中的每张候选建筑 $b^*$，调用 `evaluate_candidate_building` 将 $b^*$ 作为虚拟已建建筑加入当前定居点，在完全相同的库存与劳动力约束下重跑一次 HiGHS LP：
-$$\Delta V(b^*) = V_{\text{LP}}(\mathcal{B} \cup \{b^*\}) - V_{\text{LP}}(\mathcal{B})$$
+对于蓝图三选一中的每张候选建筑 $`b^{\star}`$ ，调用 `evaluate_candidate_building` 将 $`b^{\star}`$ 作为虚拟已建建筑加入当前定居点，在完全相同的库存与劳动力约束下重跑一次 HiGHS LP：
+
+```math
+\Delta V(b^{\star}) = V_{\text{LP}}(\mathcal{B} \cup \{b^{\star}\}) - V_{\text{LP}}(\mathcal{B})
+```
+
 随后在 [`ats_advisor/evaluators.py`](ats_advisor/evaluators.py) 中综合打分：
-$$\text{Score}(b^*) = 1.4\,\Delta V(b^*) + S_{\text{synergy}}(b^*) - P_{\text{afford}}(b^*)$$
-其中 $S_{\text{synergy}}$ 量化了物种复合食物/服务匹配人数、相对 `0` 星粗加工站的建材星级跃升、对高影子价 $\lambda_g$ 瓶颈资源的缓解、与已发现资源点的契合度以及建造成本缺口惩罚。
+
+```math
+\mathrm{Score}(b^{\star}) = 1.4\,\Delta V(b^{\star}) + S_{\text{synergy}}(b^{\star}) - P_{\text{afford}}(b^{\star})
+```
+
+其中 $`S_{\text{synergy}}`$ 量化了物种复合食物/服务匹配人数、相对 `0` 星粗加工站的建材星级跃升、对高影子价 $`\lambda_g`$ 瓶颈资源的缓解、与已发现资源点的契合度以及建造成本缺口惩罚。
 
 ### 2.4 风暴生存与微操组合求解（`ats_advisor/storm_solver.py`）
 
-1. **离散 $(k, r_{\text{fav}})$ 组合搜索**：  
-   $k$ 仅枚举「恰好将敌意降 1、2、… 个整数档所需的伐木工撤回人数」以及 $0$ 和全撤；$r_{\text{fav}}$ 枚举所有合法可偏袒物种（自动跳过蝙蝠等不可偏袒物种）。对每组 $(k, r_{\text{fav}})$ 调用 `project_species_resolve(..., season=2)` 预测风暴期各族满意度，按以下目标排序选出最优解：
-   $$J(k, r_{\text{fav}}) = -1000 \cdot N_{\text{leaving}} + 5 \cdot \min(\text{Resolve}_{\min}, 10) - 1.5\,k - 0.3\,\mathbb{I}[r_{\text{fav}} \neq \varnothing]$$
+1. **离散 $`(k, r_{\text{fav}})`$ 组合搜索**：  
+   $`k`$ 仅枚举「恰好将敌意降 1、2、… 个整数档所需的伐木工撤回人数」以及 `0` 和全撤；$`r_{\text{fav}}`$ 枚举所有合法可偏袒物种（自动跳过蝙蝠等不可偏袒物种）。对每组 $`(k, r_{\text{fav}})`$ 调用 `project_species_resolve(..., season=2)` 预测风暴期各族满意度，按以下目标排序选出最优解：
+
+```math
+J(k, r_{\text{fav}}) = -1000 \cdot N_{\text{leaving}} + 5 \cdot \min(\mathrm{Resolve}_{\min},\; 10) - 1.5\,k - 0.3\,\mathbb{I}[r_{\text{fav}} \neq \varnothing]
+```
+
    即**优先保住无人离村，其次拉高最低安全边际，同时尽可能少撤伐木工保留木材供给**。
+
 2. **火塘献祭兜底**：若全撤伐木工加偏袒仍有人在风暴跌破 `0`，按**海洋精华（-80/档）→ 煤炭（-60/档）→ 油（-50/档）→ 木材（-50/档）**顺序求解最小献祭档位。
-3. **非风暴期冲声望偏袒**：枚举 $r_{\text{fav}}$ 最大化全村总 $\mathrm{RPM}$，同时保证不被偏袒种族的目标满意度不跌入离村警戒线。
+3. **非风暴期冲声望偏袒**：枚举 $`r_{\text{fav}}`$ 最大化全村总 $`\mathrm{RPM}`$ ，同时保证不被偏袒种族的目标满意度不跌入离村警戒线。
 
 ### 2.5 出发前 0-1 背包规划（`MILP`）与全场景评分器（`ats_advisor/evaluators.py`）
 
-- **出发点背包规划**：使用 `scipy.optimize.milp`（`Bounds(0, 1)` 整数规划）在预算点数 $B$ 内求精确最优建筑/特性/物资携带组合；
+- **出发点背包规划**：使用 `scipy.optimize.milp` 在出发点数预算 $`B`$ 内求精确最优建筑/特性/物资携带组合：
+
+```math
+\max_{x_i \in \{0, 1\}} \sum_i v_i x_i \quad \text{s.t.} \quad \sum_i c_i x_i \le B
+```
+
 - **基石评价**：结合当前经济/敌意/时间窗口评分，并显式对比「**拒绝领取 +10 琥珀**」基准（低于基准时直接推荐拒绝拿钱）；
-- **其他场景**：商路琥珀/好感收益与来访商人套利（考虑 $P10$ 半价）、流民暴风雪前暂缓接收提示、空地开荒最佳雨季/晴季窗口与 $P19$ 琥珀税检查。
+- **其他场景**：商路琥珀/好感收益与来访商人套利（考虑 P10 半价）、流民暴风雪前暂缓接收提示、空地开荒最佳雨季/晴季窗口与 P19 琥珀税检查。
 
 ---
 
-## 三、快速下载与使用（零 Python 环境）
+## 三、快速下载与使用（零 Python · 无需 LLM）
 
-普通玩家**无需安装 Python**，直接前往 GitHub **Releases** 下载最新版本即可运行：
+普通玩家**无需安装 Python，也无需配置任何大模型 / API**：直接前往 GitHub **Releases** 下载最新版本即可获得 100% 完整实时决策功能：
 
 1. **下载运行**：
    - 下载单文件可执行程序 `Viceroys-Hand-v1.1.1-win64.exe`（或下载 `.zip` 解压得到中文命名的 `风暴之城-总督之手.exe`），双击启动。
@@ -168,7 +219,7 @@ python -m venv .venv
 .venv\Scripts\python.exe scripts\build_exe.py
 ```
 
-- **可选本地 AI 顾问（网页端 Q&A）**：支持对接任意 OpenAI 兼容 `/chat/completions` 接口（如 LM Studio），通过桌面端「设置与状态」页或环境变量配置：
+- **可选本地 AI 顾问扩展（默认关闭，不接不影响核心功能）**：仅当你想在网页版右下角使用自然语言追问时，才需对接任意 OpenAI 兼容 `/chat/completions` 接口（如 LM Studio），通过桌面端「设置与状态」页或环境变量配置：
   - `ATS_LLM_URL`（默认 `http://127.0.0.1:1234/v1`）
   - `ATS_LLM_MODEL`（默认 `google/gemma-4-e4b`）
 - **重新编译 C# 实时插件 (`AtsLiveBridge.dll`)**：修改 `bridge/AtsLiveBridge.cs` 后运行 `powershell -ExecutionPolicy Bypass -File bridge\build_bridge.ps1`（依赖游戏目录 `Managed/*.dll` 与 .NET Framework 4.x `csc.exe`）。
