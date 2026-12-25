@@ -1,6 +1,7 @@
 """Strategic decision evaluators for Blueprints, Cornerstones, Orders, Newcomers, Trade, Glades, and Embarkation."""
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
@@ -9,12 +10,41 @@ from scipy.optimize import Bounds, LinearConstraint, milp
 
 from ats_advisor.game_db import GameDB
 from ats_advisor.lp_optimizer import available_deposit_goods, evaluate_candidate_building
-from ats_advisor.mechanics import hostility_level_info, impatience_forecast, prestige_modifiers
+from ats_advisor.mechanics import (
+    amber_unit_scale,
+    biome_resource_profile,
+    compute_strategic_reserves,
+    food_runway_seconds,
+    fuel_runway_seconds,
+    hostility_level_info,
+    impatience_forecast,
+    prestige_modifiers,
+)
 from ats_advisor.models import DecisionRecommendation, EmbarkationState, SettlementSnapshot
 
 
 def _has_building(snap: SettlementSnapshot, bname: str) -> bool:
     return any(b.model == bname for b in snap.buildings) or (bname in snap.unlocked_buildings)
+
+
+_BUILD_COST_WEIGHTS: dict[str, float] = {
+    "[Mat Processed] Planks": 1.0,
+    "[Mat Processed] Bricks": 1.0,
+    "[Mat Processed] Fabric": 1.0,
+    "[Mat Processed] Parts": 2.8,
+    "Hearth Parts": 4.0,
+    "[Mat Processed] Wildfire Essence": 4.0,
+    "[Mat Processed] Pipes": 1.6,
+    "[Metal] Copper Bar": 1.2,
+    "[Metal] Crystalized Dew": 1.2,
+    "[Mat Raw] Wood": 0.2,
+    "[Mat Raw] Stone": 0.2,
+    "[Mat Raw] Clay": 0.2,
+    "[Mat Raw] Leather": 0.2,
+    "[Mat Raw] Plant Fiber": 0.2,
+    "[Mat Raw] Plant Fibre": 0.2,
+    "[Mat Raw] Reeds": 0.2,
+}
 
 
 def evaluate_blueprints(
@@ -26,6 +56,8 @@ def evaluate_blueprints(
     if bp is None or not bp.options:
         return None
 
+    mods = prestige_modifiers(snap.prestige)
+    bprof = biome_resource_profile(snap.biome, db)
     shadow = lp_base.get("shadow_prices", {})
     avail_deposits = available_deposit_goods(snap, db)
     rep_left = max(1.0, float(snap.reputation_to_win) - snap.reputation)
@@ -46,11 +78,20 @@ def evaluate_blueprints(
         for nid in db.get_race(rname).get("needs") or []:
             species_needs[nid] = species_needs.get(nid, 0) + sp.population
 
+    mat_weights = {
+        "[Mat Processed] Planks": 1.0,
+        "[Mat Processed] Fabric": 0.50,
+        "[Mat Processed] Bricks": 0.45,
+    }
+    mat_star_vals = {1: 1.6, 2: 3.4, 3: 6.2}
+    mat_stage_mult = (1.15 if snap.year <= 3 else 0.65) * (1.15 if snap.prestige >= 6 else 1.0)
+
     scored_options: list[dict[str, Any]] = []
     for opt in bp.options:
         bname = opt.get("building", "")
         binfo = db.get_building(bname)
         btype = binfo.get("type", "Workshop")
+        workplaces = int(binfo.get("workplaces", 2) or 2)
         reasons: list[str] = []
 
         # 1. Counterfactual LP gain
@@ -59,34 +100,89 @@ def evaluate_blueprints(
         if lp_delta > 0.5:
             reasons.append(f"LP供应链净收益 +{lp_delta:.1f}")
 
-        # 2. Species complex food / clothing / service synergy
+        # 2. Recipes: differentiated building-mat diminishing returns + win/survival engines
         synergy = 0.0
         recipes = binfo.get("recipes") or []
+        mat_upgrades: list[tuple[float, str]] = []
+        has_scaling_recipe = btype != "Workshop"
+
         for rec in recipes:
-            g = rec.get("producedGood", "")
+            g = str(rec.get("producedGood", ""))
             grade = int(rec.get("grade", 1))
-            # Check if g directly satisfies a species need
+            gm = db.get_good(g)
+            gcat = str(gm.get("category", ""))
+
+            # Needs / complex food / clothing / services matching current species
+            matched_need = False
             for nid, pop_cnt in species_needs.items():
                 ninfo = db.get_need(nid)
                 if ninfo.get("referenceGood") == g:
+                    matched_need = True
                     gain = (1.5 + 0.6 * grade) * (pop_cnt / 4.0)
                     if best_existing_grade.get(g, -1) < grade:
                         synergy += gain
                         reasons.append(f"提供 {grade}星 {db.t(g)}（匹配 {pop_cnt} 名居民需求）")
                     else:
                         synergy += gain * 0.25
-            # Upgrade over 0-star Crude Workstation for Planks/Bricks/Fabric
-            if g in ("[Mat Processed] Planks", "[Mat Processed] Bricks", "[Mat Processed] Fabric") and best_existing_grade.get(g, 0) < grade:
-                mat_bonus = (3.5 if snap.year <= 3 else 1.8) * grade
-                synergy += mat_bonus
-                reasons.append(f"升级建材 {grade}星 {db.t(g)}")
-            # Tools / Provisions / Oil / Coal high-tier utility
-            if g in ("[Tools] Simple Tools", "[Packs] Pack of Provisions", "[Crafting] Oil", "[Crafting] Coal"):
-                synergy += 1.5 * grade
-            # Shadow-price bottleneck relief
+
+            is_complex_food = gcat == "FoodProcessed" or g.startswith("[Food Processed]")
+            if is_complex_food:
+                has_scaling_recipe = True
+                if matched_need:
+                    synergy += (1.8 if snap.prestige >= 7 else 1.0) * grade
+
+            # Building material upgrades: collect for diminishing-return slot contention scoring
+            if g in mat_weights:
+                if best_existing_grade.get(g, 0) < grade:
+                    m_val = mat_star_vals.get(grade, 1.5 * grade) * mat_weights[g] * mat_stage_mult
+                    mat_upgrades.append((m_val, f"升级建材 {grade}星 {db.t(g)}"))
+                continue
+
+            # Win-condition / survival engines
+            if g in ("[Crafting] Coal", "[Crafting] Oil"):
+                has_scaling_recipe = True
+                fuel_bonus = 2.4 * grade * (1.35 if (snap.prestige >= 8 or bprof["wood_scarce"]) else 1.0)
+                synergy += fuel_bonus
+                reasons.append(f"核心燃料引擎 {grade}星 {db.t(g)}")
+            elif g == "[Tools] Simple Tools":
+                has_scaling_recipe = True
+                synergy += 2.6 * grade
+                reasons.append(f"声望/开箱核心 {grade}星 {db.t(g)}")
+            elif g in ("[Packs] Pack of Luxury Goods", "[Packs] Pack of Trade Goods"):
+                has_scaling_recipe = True
+                synergy += 1.6 * grade * (1.25 if snap.prestige >= 10 else 1.0)
+                reasons.append(f"高阶贸易变现包 {grade}星 {db.t(g)}")
+            elif g == "[Packs] Pack of Provisions":
+                has_scaling_recipe = True
+                synergy += 1.4 * grade * (1.30 if snap.prestige >= 10 else 1.0)
+            elif (
+                gcat in ("Needs", "Tools", "Metal", "Vessel")
+                or g.startswith(("[Needs]", "[Tools]", "[Metal]", "[Vessel]", "[Packs]"))
+                or g in ("[Crafting] Flour", "[Crafting] Dye")
+            ):
+                has_scaling_recipe = True
+
             if g in shadow and shadow[g] > 1.0:
                 synergy += min(6.0, shadow[g] * 0.12)
                 reasons.append(f"缓解瓶颈物资 {db.t(g)}")
+
+        # Diminishing returns across Planks / Fabric / Bricks in one building + 2-slot contention
+        if mat_upgrades:
+            mat_upgrades.sort(key=lambda x: -x[0])
+            decay_weights = (1.0, 0.40, 0.20)
+            slot_factor = min(1.0, workplaces / 2.5) if workplaces <= 2 else 1.0
+            for idx, (m_val, m_reason) in enumerate(mat_upgrades[:3]):
+                dw = decay_weights[idx] * (slot_factor if idx > 0 else 1.0)
+                synergy += m_val * dw
+                reasons.append(m_reason)
+
+        if btype == "Workshop":
+            if workplaces >= 3:
+                synergy += 1.2
+            if not has_scaling_recipe:
+                no_scale_pen = 2.8 if snap.year <= 2 else 4.5
+                synergy -= no_scale_pen
+                reasons.append("⚠️ 仅产基础建材（无食物/燃料/工具/服务赢点），后期易闲置")
 
         # 3. Institutions
         if btype == "Institution":
@@ -108,12 +204,24 @@ def evaluate_blueprints(
         elif btype == "Farm":
             synergy += 4.5 if snap.biome in ("Royal Woodlands", "Coral Forest") else 2.5
 
-        # 5. Build cost affordability penalty
+        # 5. P6-scaled Construction Cost & Availability Penalty
         cost = binfo.get("cost") or {}
-        missing_cost = sum(max(0, amt - snap.goods.get(g, 0)) for g, amt in cost.items())
-        afford_pen = min(4.0, missing_cost * 0.25)
+        total_cost_w = 0.0
+        missing_cost_w = 0.0
+        cost_parts: list[str] = []
+        for g, amt in cost.items():
+            req_amt = int(math.ceil(float(amt) * mods["building_cost_mult"]))
+            w = _BUILD_COST_WEIGHTS.get(g, 0.5)
+            total_cost_w += req_amt * w
+            missing_cost_w += max(0, req_amt - int(snap.goods.get(g, 0))) * w
+            if req_amt > 0:
+                cost_parts.append(f"{db.t(g).split(' ')[0]}×{req_amt}")
+        year_urgency = 1.35 if snap.year <= 2 else (1.05 if snap.year <= 4 else 0.75)
+        cost_pen = min(9.5, total_cost_w * 0.24 * year_urgency + missing_cost_w * 0.22 * year_urgency)
+        if total_cost_w >= 9.0:
+            reasons.append(f"建造成本高（{'+'.join(cost_parts[:3])}，成本惩罚 -{cost_pen:.1f}）")
 
-        total_score = round(lp_delta * 1.4 + synergy - afford_pen, 2)
+        total_score = round(lp_delta * 1.4 + synergy - cost_pen, 2)
         if not reasons:
             reasons.append(f"{db.t(bname)} ({btype})")
 
@@ -124,6 +232,7 @@ def evaluate_blueprints(
             "score": total_score,
             "lp_delta": round(lp_delta, 2),
             "synergy": round(synergy, 2),
+            "cost_penalty": round(cost_pen, 2),
             "reasons": reasons[:4],
         })
 
@@ -153,6 +262,53 @@ def evaluate_blueprints(
     )
 
 
+def _score_effect_value(
+    effect_id: str,
+    snap: SettlementSnapshot,
+    db: GameDB,
+    shadow: dict[str, float],
+) -> tuple[float, list[str], str]:
+    """Score a Cornerstone / Trader Perk using current difficulty, remaining years, and bottlenecks."""
+    eff = db.get_effect(effect_id)
+    years_rem = max(1.5, 7.0 - snap.year)
+    text = f"{effect_id} {eff.get('en','')} {eff.get('desc_en','')} {eff.get('desc_zh','')}".lower()
+    score = 5.0
+    reasons: list[str] = []
+
+    if "hostility" in text and any(w in text for w in ("-", "reduc", "lower", "less", "decreas", "敌意", "降低", "减少")):
+        mult = max(1.0, snap.hostility.multiplier)
+        score += 14.0 + 4.0 * mult
+        reasons.append("降敌意核心效果：高难度生存与冲刺神器")
+    elif "hostility" in text and any(w in text for w in ("+", "gain", "increas", "增加")):
+        score -= 4.0
+        reasons.append("注意：附带增加敌意副作用")
+
+    if any(w in text for w in ("reputation", "声望", "resolve", "满意度")):
+        score += 11.0
+        reasons.append("直接加速声望获取或全局满意度")
+
+    for gid, gm in db.all_goods().items():
+        gn = gm.get("en", "").lower()
+        if gn and len(gn) > 3 and gn in text:
+            sp_w = min(6.0, shadow.get(gid, 0.5) * 0.2)
+            score += 4.0 + years_rem * 1.2 + sp_w
+            reasons.append(f"强化物资 {db.t(gid)}（剩余约 {years_rem:.1f} 年复利）")
+            break
+
+    if any(w in text for w in ("amber", "trade", "trader", "琥珀", "贸易", "商人")):
+        score += 8.0 + years_rem * 0.8
+        reasons.append("增强贸易与琥珀经济滚雪球")
+
+    if any(w in text for w in ("fuel", "burn", "woodcutter", "speed", "燃料", "伐木", "速度")):
+        score += 6.5
+        reasons.append("全局效率或燃料续航增益")
+
+    desc = eff.get("desc_zh") or eff.get("desc_en") or ""
+    if not reasons:
+        reasons.append(desc or "通用被动增益")
+    return score, reasons, desc
+
+
 def evaluate_cornerstones(
     snap: SettlementSnapshot,
     db: GameDB,
@@ -162,60 +318,16 @@ def evaluate_cornerstones(
     if not cs.options:
         return None
 
-    years_rem = max(1.5, 7.0 - snap.year)
     shadow = lp_base.get("shadow_prices", {})
     scored: list[dict[str, Any]] = []
 
     for cid in cs.options:
-        eff = db.get_effect(cid)
-        label = db.t(cid)
-        text = f"{cid} {eff.get('en','')} {eff.get('desc_en','')} {eff.get('desc_zh','')}".lower()
-        score = 5.0
-        reasons: list[str] = []
-
-        # Hostility reduction (S-tier on high difficulty / Prestige)
-        if "hostility" in text and any(w in text for w in ("-", "reduc", "lower", "less", "decreas", "敌意", "降低", "减少")):
-            mult = max(1.0, snap.hostility.multiplier)
-            bonus = 14.0 + 4.0 * mult
-            score += bonus
-            reasons.append("降敌意基石：高难度生存与冲刺核心！")
-        elif "hostility" in text and any(w in text for w in ("+", "gain", "increas", "增加")):
-            score -= 4.0
-            reasons.append("注意：附带增加敌意副作用")
-
-        # Reputation / Resolve
-        if any(w in text for w in ("reputation", "声望", "resolve", "满意度")):
-            score += 11.0
-            reasons.append("直接加速声望获取或全局满意度")
-
-        # Production bonuses (+X to good)
-        for gid, gm in db.all_goods().items():
-            gn = gm.get("en", "").lower()
-            if gn and len(gn) > 3 and gn in text:
-                sp_w = min(6.0, shadow.get(gid, 0.5) * 0.2)
-                prod_score = 4.0 + years_rem * 1.2 + sp_w
-                score += prod_score
-                reasons.append(f"强化物资 {db.t(gid)}（剩余约 {years_rem:.1f} 年复利）")
-                break
-
-        # Trade / Amber
-        if any(w in text for w in ("amber", "trade", "trader", "琥珀", "贸易", "商人")):
-            score += 8.0 + years_rem * 0.8
-            reasons.append("增强贸易与琥珀经济滚雪球")
-
-        # Woodcutter / Blight / Fuel / Villager speed
-        if any(w in text for w in ("fuel", "burn", "woodcutter", "speed", "燃料", "伐木", "速度")):
-            score += 6.5
-            reasons.append("全局效率或燃料续航增益")
-
-        if not reasons:
-            reasons.append(eff.get("desc_zh") or eff.get("desc_en") or "通用被动增益")
-
+        score, reasons, desc = _score_effect_value(cid, snap, db, shadow)
         scored.append({
             "id": cid,
-            "label": label,
+            "label": db.t(cid),
             "score": round(score, 2),
-            "desc": eff.get("desc_zh") or eff.get("desc_en") or "",
+            "desc": desc,
             "reasons": reasons[:3],
         })
 
@@ -369,74 +481,229 @@ def evaluate_newcomers(
     )
 
 
+def _parse_trader_effect(eff: Any) -> tuple[str, float]:
+    if isinstance(eff, dict):
+        eid = str(eff.get("name") or eff.get("effect") or eff.get("model") or eff.get("id") or "")
+        px = float(eff.get("price") or eff.get("amberPrice") or eff.get("cost") or 15.0)
+        return eid, max(1.0, px)
+    return str(eff or ""), 15.0
+
+
 def evaluate_trade(
     snap: SettlementSnapshot,
     db: GameDB,
     lp_base: dict[str, Any],
 ) -> DecisionRecommendation | None:
+    """Difficulty-, Biome-, Reserve-aware Trade & 2-Ply Visiting Trader evaluator."""
     shadow = lp_base.get("shadow_prices", {})
     tmult = prestige_modifiers(snap.prestige)["trade_value_mult"]
+    a_scale = amber_unit_scale(db)
+    reserves = compute_strategic_reserves(snap, db, lp_base)
+    bprof = biome_resource_profile(snap.biome, db)
+    amber = snap.goods.get("[Valuable] Amber", 0)
     items: list[dict[str, Any]] = []
 
-    # 1. Trade Routes ranked by Amber per Provision & net margin
+    # 1. Trade Routes (bypass P10+ trader nerf; strictly enforce strategic/survival reserves)
     prov_stock = snap.goods.get("[Packs] Pack of Provisions", 0)
     for r in snap.trade_routes:
         if r.accepted:
             continue
         stock = snap.goods.get(r.good_name, 0)
-        can_send = stock >= r.good_amount and prov_stock >= r.fuel_provisions
-        cost_val = r.good_amount * float(db.get_good(r.good_name).get("tradingSellValue", 0.3)) * tmult
+        rinfo = reserves.get(r.good_name, {
+            "route_reserve": 0, "hard_locked": False, "strategic_unit_value": 0.5, "lock_reason": "",
+        })
+        has_stock = stock >= r.good_amount and prov_stock >= r.fuel_provisions
+        post_stock = stock - r.good_amount
+        route_floor = int(rinfo["route_reserve"])
+        violates_reserve = has_stock and (bool(rinfo["hard_locked"]) or post_stock < route_floor)
+        ready = has_stock and not violates_reserve
+
+        opp_cost = r.good_amount * float(rinfo["strategic_unit_value"]) + r.fuel_provisions * 1.4
         amber_per_prov = r.price_amber / max(1.0, float(r.fuel_provisions))
-        net_score = (r.price_amber - cost_val * 0.6) + amber_per_prov * 1.5 - (0.0 if can_send else 8.0)
+        standing_bonus = (3.5 if snap.year <= 4 and r.standing_level <= 2 else 1.2) * (1.25 if snap.prestige >= 10 else 1.0)
+        p10_route_bonus = 2.5 if snap.prestige >= 10 else 0.0
+        net_score = (r.price_amber * 1.25 - opp_cost * 0.75) + amber_per_prov * 1.2 + standing_bonus + p10_route_bonus
+        if violates_reserve:
+            net_score -= 22.0
+        elif not has_stock:
+            net_score -= 8.0
+
+        reasons = [
+            f"每包供给换 {amber_per_prov:.1f} 琥珀 | 城镇好感 Lv.{r.standing_level}"
+            + (" | P10+ 商路免减半优先" if snap.prestige >= 10 else "")
+        ]
+        if violates_reserve:
+            reasons.append(f"⚠️ 发车将跌破战略保留线（需保留≥{route_floor}，当前{stock}：{rinfo['lock_reason']}）")
+        elif ready:
+            reasons.append(f"发车后余量安全（剩 {post_stock} ≥ 保留线 {route_floor}）")
+        else:
+            reasons.append(f"库存不足（需 {r.good_amount}，现有 {stock}；供给 {prov_stock}/{r.fuel_provisions}）")
+
         items.append({
             "id": f"route:{r.town_id}:{r.good_name}",
             "kind": "trade_route",
             "label": f"[商路] {db.t(r.good_name)}×{r.good_amount} → {r.price_amber} 琥珀 (耗供给×{r.fuel_provisions})",
             "score": round(net_score, 2),
-            "ready": can_send,
-            "reasons": [
-                f"每包供给换 {amber_per_prov:.1f} 琥珀 | 城镇好感 Lv.{r.standing_level}",
-                "库存充足可立即发车" if can_send else f"库存不足（需 {r.good_amount}，现有 {stock}；供给 {prov_stock}/{r.fuel_provisions}）",
-            ],
+            "ready": ready,
+            "reasons": reasons,
         })
 
-    # 2. Visiting Trader Sell/Buy Arbitrage
+    # 2. Visiting Trader — Ply 2: Evaluate high-ROI Buy Targets (Goods + Perks)
+    buy_targets: list[tuple[float, float, float, str]] = []  # (roi, cost_amber, buy_val, label)
     if snap.trader.present:
-        amber = snap.goods.get("[Valuable] Amber", 0)
-        # Recommend buying scarce high-shadow goods / Tools / Perks
+        food_sec = food_runway_seconds(snap, db)
+        fuel_sec = fuel_runway_seconds(snap, db)
+
+        for eff_raw in snap.trader.offered_effects:
+            eid, price = _parse_trader_effect(eff_raw)
+            if not eid:
+                continue
+            eff_score, eff_reasons, _ = _score_effect_value(eid, snap, db, shadow)
+            if eff_score >= 10.0:
+                roi = (eff_score - 5.0) / max(4.0, price)
+                lbl = f"[买入特性] {db.t(eid)} (约 {price:.0f} 琥珀)"
+                buy_targets.append((roi, price, eff_score * 0.9, db.t(eid)))
+                items.append({
+                    "id": f"buy_perk:{eid}",
+                    "kind": "trader_buy",
+                    "label": lbl,
+                    "score": round(roi * 8.0 + eff_score * 0.35, 2),
+                    "ready": amber >= price,
+                    "reasons": eff_reasons[:2],
+                })
+
         for gname, amt in snap.trader.goods.items():
             if amt <= 0 or gname == "[Valuable] Amber":
                 continue
             gm = db.get_good(gname)
-            buy_px = max(0.2, float(gm.get("tradingBuyValue", 1.0)) / max(0.5, tmult))
+            buy_px = max(0.2, float(gm.get("tradingBuyValue", 1.0)) / a_scale)
             sp_val = shadow.get(gname, 0.0)
             is_tools = gname == "[Tools] Simple Tools"
-            if sp_val > 2.0 or is_tools:
-                roi = (sp_val * 0.35 + (10.0 if is_tools else 0.0)) / buy_px
+            emerg_food = food_sec < 360.0 and bool(gm.get("eatable"))
+            emerg_fuel = fuel_sec < 360.0 and bool(gm.get("canBeBurned"))
+            if sp_val > 2.0 or is_tools or emerg_food or emerg_fuel:
+                buy_val = (14.0 if is_tools else 0.0) + sp_val * 0.4 + (8.0 if (emerg_food or emerg_fuel) else 0.0)
+                roi = buy_val / max(1.0, buy_px * 3.0)
+                buy_targets.append((roi, buy_px * (4.0 if is_tools else 6.0), buy_val, db.t(gname)))
+                reason = (
+                    "紧急续航补给：库存储备不足 6 分钟" if (emerg_food or emerg_fuel)
+                    else ("高性价比工具（开箱拿声望神器）" if is_tools else f"LP 影子价极高 ({sp_val:.1f})，买来直接解瓶颈")
+                )
                 items.append({
                     "id": f"buy:{gname}",
                     "kind": "trader_buy",
-                    "label": f"[买入] {db.t(gname)} (单价约 {buy_px:.1f} 琥珀, 商队库存 {amt})",
-                    "score": round(roi, 2),
+                    "label": f"[买入] {db.t(gname)} (单价 {buy_px:.1f} 琥珀, 商队库存 {amt})",
+                    "score": round(roi * 6.0, 2),
                     "ready": amber >= buy_px,
+                    "reasons": [reason],
+                })
+
+        # Determine Amber Marginal Utility from immediate tactical sinks (unaffordable high-ROI buys + P19 tax)
+        p19_tax_gap = max(0, (6 if snap.prestige >= 19 else 0) - amber)
+        combo_candidates: list[tuple[str, float, float, float]] = []  # (label, gap, target_val, priority)
+        for roi, cost_a, val, lbl in buy_targets:
+            if cost_a > amber and roi >= 0.65:
+                combo_candidates.append((lbl, cost_a - amber, val, roi * 10.0 + val))
+        if p19_tax_gap > 0:
+            combo_candidates.append((
+                "P19+ 危险空地开地税储备 (6 琥珀)",
+                float(p19_tax_gap),
+                float(p19_tax_gap) * 2.6,
+                13.5 + p19_tax_gap * 2.6,
+            ))
+
+        combo_target: tuple[str, float, float, float] | None = None
+        if combo_candidates:
+            combo_candidates.sort(key=lambda x: -x[3])
+            combo_target = combo_candidates[0]
+            amber_utility = min(1.85, 1.15 + combo_target[3] * 0.015)
+        else:
+            amber_utility = 0.75 if snap.prestige >= 10 else 0.95
+
+        # 3. Visiting Trader — Ply 1: Evaluate surplus selling & 2-Ply Combo
+        sell_candidates_count = 0
+        blocked_core: list[str] = []
+        for gname, stock in snap.goods.items():
+            if gname == "[Valuable] Amber" or stock <= 0:
+                continue
+            rinfo = reserves.get(gname, {
+                "reserve": 0, "sellable_surplus": stock, "hard_locked": False,
+                "is_trade_pack": False, "strategic_unit_value": 0.5, "lock_reason": "",
+            })
+            if rinfo["hard_locked"] or int(rinfo["sellable_surplus"]) <= 0:
+                if stock >= 5:
+                    blocked_core.append(db.t(gname))
+                continue
+
+            surplus = int(rinfo["sellable_surplus"])
+            reserve = int(rinfo["reserve"])
+            gm = db.get_good(gname)
+            cat = str(gm.get("category", ""))
+            sval = (float(gm.get("tradingSellValue", 0.0)) / a_scale) * tmult
+            if sval < 0.1:
+                continue
+
+            opp_unit = float(rinfo["strategic_unit_value"])
+            # Trade packs have no survival/construction use; at P10+ their combo opportunity cost is only foregone route premium
+            combo_opp_unit = opp_unit * (0.65 if rinfo["is_trade_pack"] else 1.10)
+
+            # Check 2-Ply Combo first when there is a concrete tactical Amber sink
+            if combo_target is not None:
+                tgt_lbl, buy_gap, tgt_val, _ = combo_target
+                if surplus * sval >= max(1.0, buy_gap * 0.45):
+                    qty_needed = min(surplus, max(1, math.ceil(buy_gap / sval)))
+                    amber_gain = qty_needed * sval
+                    combo_gain = tgt_val - qty_needed * combo_opp_unit
+                    if combo_gain > 1.5:
+                        sell_candidates_count += 1
+                        items.append({
+                            "id": f"combo:{gname}",
+                            "kind": "trader_combo",
+                            "label": f"[买卖连招] 卖出盈余 {db.t(gname)}×{qty_needed} (换 {amber_gain:.1f} 琥珀) → 买入 {tgt_lbl}",
+                            "score": round(combo_gain + (4.0 if rinfo["is_trade_pack"] else 0.0), 2),
+                            "ready": True,
+                            "reasons": [
+                                f"安全保留线 {reserve}（总库存 {stock}，仅动用盈余 {qty_needed}/{surplus}）",
+                                f"P{snap.prestige} 环境下折扣变现仅用于立刻换取高回报目标（净增益 +{combo_gain:.1f}）",
+                            ],
+                        })
+                        continue
+
+            # Standalone trader sell (blocked at A10-A20 unless Trade Pack / unreserved Valuable with clear net margin)
+            unit_net = sval * amber_utility - opp_unit
+            allow_standalone = (unit_net > 0.15) and (
+                snap.prestige < 10 or rinfo["is_trade_pack"] or ((cat == "Valuable" or gname.startswith("[Valuable] ")) and reserve == 0)
+            )
+            if allow_standalone:
+                sell_candidates_count += 1
+                total_gain = surplus * sval
+                items.append({
+                    "id": f"sell:{gname}",
+                    "kind": "trader_sell",
+                    "label": f"[卖出盈余] {db.t(gname)}×{surplus} (留存 {reserve}, 收 {total_gain:.1f} 琥珀)",
+                    "score": round(min(14.0, surplus * unit_net * 0.5 + (3.0 if rinfo["is_trade_pack"] else 0.0)), 2),
+                    "ready": True,
                     "reasons": [
-                        "高性价比工具（开箱拿声望神器）" if is_tools else f"LP 影子价极高 ({sp_val:.1f})，买来直接解瓶颈/冲刺",
+                        f"单价 {sval:.2f} 琥珀（{snap.prestige}级难度贸易系数 {tmult:.1f}x），扣除安全保留 {reserve} 后净赚",
+                        "贸易包专为变现设计" if rinfo["is_trade_pack"] else f"当前群落 {bprof['biome']} 可持续再生盈余",
                     ],
                 })
-        # Recommend selling surplus low-shadow goods
-        for gname, stock in snap.goods.items():
-            if stock >= 15 and gname != "[Valuable] Amber":
-                sp_val = shadow.get(gname, 0.0)
-                sval = float(db.get_good(gname).get("tradingSellValue", 0.0)) * tmult
-                if sval >= 0.3 and sp_val < 1.0:
-                    items.append({
-                        "id": f"sell:{gname}",
-                        "kind": "trader_sell",
-                        "label": f"[卖出] 富余 {db.t(gname)} (库存 {stock}, 单价 {sval:.2f} 琥珀)",
-                        "score": round(sval * 6.0 - sp_val, 2),
-                        "ready": True,
-                        "reasons": [f"当前库存富余且边际影子价低 ({sp_val:.2f})，适合变现换琥珀"],
-                    })
+
+        # 4. Explicit Hold-Assets recommendation when selling to trader is unprofitable
+        if sell_candidates_count == 0:
+            p_note = f"当前 P{snap.prestige} 难度下商人收购价减半 (0.5x)，变现极亏；" if snap.prestige >= 10 else "当前无明显高于机会成本的变现需求；"
+            prot_str = "、".join(blocked_core[:5]) if blocked_core else "当前所有基础与核心物资"
+            items.append({
+                "id": "hold_assets",
+                "kind": "hold_assets",
+                "label": "🛡️ 建议保留当前库存，不向商人贱卖物资",
+                "score": 4.5,
+                "ready": True,
+                "reasons": [
+                    f"{p_note}已跳过低价值折价变现，优先通过商路赚取琥珀。",
+                    f"受多季安全线/核心资产保护物资: {prot_str}",
+                ],
+            })
 
     if not items:
         return None

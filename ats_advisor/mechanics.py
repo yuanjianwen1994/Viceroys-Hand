@@ -280,3 +280,278 @@ def food_runway_seconds(snap: SettlementSnapshot, db: GameDB) -> float:
     if demand_per_sec <= 1e-6:
         return 99999.0
     return total_meals / demand_per_sec
+
+
+_WOOD_SCARCE_BIOMES = {"Rocky Ravine", "Cave", "Sealed Biome", "Moorlands", "Scarlet Orchard"}
+_NO_FERTILE_SOIL_BIOMES = {"The Marshlands"}
+_BIOME_SCARCE_GOODS: dict[str, set[str]] = {
+    "Moorlands": {"[Valuable] Ancient Tablet", "[Tools] Simple Tools", "[Mat Raw] Stone", "[Mat Raw] Wood"},
+    "Scarlet Orchard": {"[Valuable] Ancient Tablet", "[Tools] Simple Tools", "[Mat Raw] Stone", "[Mat Raw] Wood"},
+    "Sealed Biome": {"[Valuable] Ancient Tablet", "[Tools] Simple Tools", "[Mat Raw] Wood", "[Crafting] Sea Marrow", "[Crafting] Coal"},
+    "Rocky Ravine": {"[Mat Raw] Wood", "[Crafting] Coal", "[Crafting] Oil", "[Crafting] Sea Marrow"},
+    "Cave": {"[Mat Raw] Wood", "[Crafting] Coal", "[Crafting] Oil", "[Crafting] Sea Marrow"},
+    "Royal Woodlands": {"[Mat Raw] Stone", "[Mat Raw] Clay", "[Metal] Copper Ore"},
+    "Forest": {"[Mat Raw] Stone", "[Mat Raw] Clay", "[Metal] Copper Ore"},
+    "The Marshlands": {"[Food Raw] Grain", "[Food Raw] Vegetables", "[Mat Raw] Plant Fiber", "[Mat Processed] Fabric"},
+    "Ashen Thicket": {"[Valuable] Amber"},
+    "Wasteland": {"[Valuable] Amber"},
+    "Coastal Grove": {"[Mat Raw] Wood", "[Mat Raw] Stone", "[Mat Raw] Clay"},
+    "Bay": {"[Mat Raw] Wood", "[Mat Raw] Stone", "[Mat Raw] Clay"},
+    "Bamboo Flats": {"[Mat Raw] Stone", "[Mat Raw] Clay"},
+    "Poro Biome": {"[Mat Raw] Stone", "[Mat Raw] Clay"},
+}
+
+CORE_LOCKED_GOODS = {
+    "[Mat Processed] Parts",
+    "[Mat Processed] Wildfire Essence",
+    "Hearth Parts",
+    "[Tools] Simple Tools",
+    "[Tools] Infused Tools",
+    "[Mat Processed] Pipes",
+}
+
+
+def amber_unit_scale(db: GameDB) -> float:
+    """Return raw trade-value units per 1 Amber (1.0 in static DB, 12.0 after live Unity DB merge)."""
+    raw = float(db.get_good("[Valuable] Amber").get("tradingSellValue", 1.0) or 1.0)
+    return max(1.0, raw)
+
+
+def biome_resource_profile(biome: str, db: GameDB) -> dict[str, Any]:
+    """Return biome renewability & scarcity traits derived from game DB + AtS biome rules."""
+    binfo = db.db.get("biomes", {}).get(biome, {})
+    tree_goods = set(binfo.get("treeGoods") or [])
+    scarce = set(_BIOME_SCARCE_GOODS.get(biome, set()))
+    return {
+        "biome": biome,
+        "renewable_tree_goods": tree_goods,
+        "wood_scarce": biome in _WOOD_SCARCE_BIOMES,
+        "no_fertile_soil": biome in _NO_FERTILE_SOIL_BIOMES,
+        "scarce_goods": scarce,
+    }
+
+
+def compute_strategic_reserves(
+    snap: SettlementSnapshot,
+    db: GameDB,
+    lp_base: dict[str, Any] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Compute multi-season reserve floors & lookahead opportunity costs per good."""
+    mods = prestige_modifiers(snap.prestige)
+    bprof = biome_resource_profile(snap.biome, db)
+    rep_left = max(0.5, float(snap.reputation_to_win) - snap.reputation)
+    storm_dur = snap.storm_duration if snap.storm_duration > 0 else 120.0 * mods["storm_duration_mult"]
+    cycle_sec = (snap.drizzle_duration or 240.0) + (snap.clearance_duration or 240.0) + storm_dur
+    raw_lookahead = float(snap.time_till_next_season or 0.0) + cycle_sec
+    lookahead_sec = max(640.0 if snap.prestige >= 2 else 480.0, min(900.0, raw_lookahead))
+
+    lp_assignments = (lp_base or {}).get("assignments", [])
+    shadow = (lp_base or {}).get("shadow_prices", {})
+    produced_goods: set[str] = {
+        str(a.get("output_good", ""))
+        for a in lp_assignments
+        if not a.get("is_candidate") and float(a.get("recommended_workers", 0.0)) > 0.0
+    }
+    renewable_set = bprof["renewable_tree_goods"] | produced_goods
+
+    # Village-wide food cushion
+    total_meals = 0.0
+    food_demand_per_sec = 0.0
+    for gname, amt in snap.goods.items():
+        if amt <= 0:
+            continue
+        gm = db.get_good(gname)
+        if gm.get("eatable"):
+            total_meals += amt * float(gm.get("eatingFullness", 1.0))
+    for rname, sp in snap.species.items():
+        if sp.population <= 0:
+            continue
+        iv = float(db.get_race(rname).get("needsInterval", 110.0))
+        food_demand_per_sec += (sp.population / max(30.0, iv)) * mods["food_consumption_mult"]
+    safe_meals_needed = food_demand_per_sec * lookahead_sec * (1.35 if snap.prestige >= 17 else 1.15)
+    food_shortage = total_meals <= safe_meals_needed * 1.15
+
+    # Village-wide fuel cushion
+    total_fuel_sec = float(snap.hearth_burning_time_left or 0.0)
+    for gname, amt in snap.goods.items():
+        if amt <= 0:
+            continue
+        gm = db.get_good(gname)
+        if gm.get("canBeBurned") and snap.allowed_fuels.get(gname, True):
+            total_fuel_sec += amt * float(gm.get("burningTime", 18.0))
+    hearths = max(1, sum(1 for b in snap.buildings if b.category == "hearth"))
+    safe_fuel_sec = hearths * mods["fuel_burn_mult"] * lookahead_sec * (1.40 if bprof["wood_scarce"] else 1.15)
+    fuel_shortage = total_fuel_sec <= safe_fuel_sec * 1.25
+
+    # Species needs & active orders
+    species_need_pops: dict[str, int] = {}
+    homeless = 0
+    for rname, sp in snap.species.items():
+        if sp.population <= 0:
+            continue
+        homeless += int(sp.homeless or 0)
+        for nid in db.get_race(rname).get("needs") or []:
+            ref = db.get_need(nid).get("referenceGood")
+            if ref:
+                species_need_pops[ref] = species_need_pops.get(ref, 0) + sp.population
+
+    order_need_goods: set[str] = set()
+    for o in snap.orders:
+        if o.picked and not o.is_failed and not o.can_complete:
+            om = o.model.lower()
+            for gid, gm in db.all_goods().items():
+                en = gm.get("en", "").lower()
+                if en and len(en) > 3 and en in om:
+                    order_need_goods.add(gid)
+
+    p6_build = mods["building_cost_mult"]
+    p8_fuel = mods["fuel_burn_mult"]
+    diff_mult = 1.0 + 0.025 * float(snap.prestige)
+    a_scale = amber_unit_scale(db)
+    trade_pack_goods = {
+        "[Packs] Pack of Crops",
+        "[Packs] Pack of Building Materials",
+        "[Packs] Pack of Trade Goods",
+        "[Packs] Pack of Luxury Goods",
+    }
+    raw_build_goods = {
+        "[Mat Raw] Stone", "[Mat Raw] Clay", "[Mat Raw] Leather",
+        "[Mat Raw] Plant Fiber", "[Mat Raw] Reeds", "[Metal] Copper Ore",
+    }
+    processed_build_goods = {"[Mat Processed] Planks", "[Mat Processed] Bricks", "[Mat Processed] Fabric"}
+    sacrifice_fuels = {"[Crafting] Coal", "[Crafting] Oil", "[Crafting] Sea Marrow"}
+
+    goods_to_eval = (set(snap.goods.keys()) | {r.good_name for r in snap.trade_routes}) - {"[Valuable] Amber"}
+    out: dict[str, dict[str, Any]] = {}
+
+    for g in goods_to_eval:
+        stock = int(snap.goods.get(g, 0))
+        gm = db.get_good(g)
+        cat = str(gm.get("category", ""))
+        is_renewable = g in renewable_set
+        is_trade_pack = g in trade_pack_goods
+        is_scarce = g in bprof["scarce_goods"]
+
+        reserve = 0
+        hard_locked = False
+        reasons: list[str] = []
+
+        # 1. Core / Irreplaceable / Quest-critical assets
+        if g == "[Mat Processed] Parts":
+            reserve = max(stock, 18) if (snap.year <= 5 or rep_left > 3.0) else 10
+            hard_locked = True
+            reasons.append("不可再生基建零部件")
+        elif g in ("Hearth Parts", "[Mat Processed] Wildfire Essence"):
+            reserve = max(stock, 4)
+            hard_locked = True
+            reasons.append("不可再生火塘核心资产")
+        elif g in ("[Tools] Simple Tools", "[Tools] Infused Tools"):
+            reserve = max(stock, 16) if rep_left > 1.5 else 4
+            hard_locked = True
+            reasons.append("开箱/事件冲声望神器")
+        elif g == "[Mat Processed] Pipes":
+            if snap.year <= 4:
+                reserve = max(reserve, max(6, int(round(6 * p6_build))))
+                reasons.append("雨朋克管道关键战略物资")
+        elif g == "[Valuable] Ancient Tablet":
+            if snap.biome in ("Scarlet Orchard", "Moorlands", "Sealed Biome") or snap.year <= 2:
+                reserve = max(reserve, 2)
+                reasons.append("古碑可能用于生态事件或高阶指令")
+
+        # 2. Food cushion (multi-season survival + complex food resolve push)
+        if gm.get("eatable"):
+            if food_shortage and stock > 0:
+                reserve = max(reserve, stock)
+                hard_locked = True
+                reasons.append("口粮安全线需覆盖至下一次风暴结束，禁止变卖口粮")
+            elif safe_meals_needed > 0:
+                eat_cnt = max(1, sum(1 for gg, amt in snap.goods.items() if amt > 0 and db.get_good(gg).get("eatable")))
+                share = max(8, int(round((safe_meals_needed / eat_cnt) / max(0.5, float(gm.get("eatingFullness", 1.0))))))
+                if bprof["no_fertile_soil"] and not is_renewable:
+                    share = int(round(share * 1.4))
+                reserve = max(reserve, share)
+                reasons.append("保留多季安全口粮储备")
+            if g in species_need_pops and (cat == "FoodProcessed" or g.startswith("[Food Processed] ")):
+                reserve = max(reserve, int(round(species_need_pops[g] * 2.5)))
+                reasons.append("匹配种族高级食物满意度需求")
+
+        # 3. Fuel & Storm Sacrifice reserve
+        if gm.get("canBeBurned"):
+            if fuel_shortage and stock > 0:
+                reserve = max(reserve, stock)
+                hard_locked = True
+                reasons.append("燃料续航需覆盖完整风暴季（含P2/P8修正），禁止变卖")
+            elif g in sacrifice_fuels:
+                base_f = 20 if not is_renewable else 12
+                base_f = int(round(base_f * (1.35 if bprof["wood_scarce"] else 1.0) * (1.35 if p8_fuel > 1.0 else 1.0)))
+                reserve = max(reserve, base_f)
+                reasons.append("保留风暴火塘献祭/事件应急燃料")
+            elif g == "[Mat Raw] Wood":
+                base_w = 50 if bprof["wood_scarce"] else 35
+                reserve = max(reserve, int(round(base_w * p6_build)))
+                reasons.append("基础建造与燃料保留线")
+
+        # 4. Building & Raw Construction Materials
+        if g in processed_build_goods:
+            base_b = (10 + homeless * 2) if snap.year <= 4 else 8
+            reserve = max(reserve, int(round(base_b * p6_build)))
+            reasons.append("蓝图/造房建材预留")
+        elif g in raw_build_goods and snap.year <= 4:
+            base_r = 16 if not is_renewable else 10
+            base_r = int(round(base_r * p6_build * (1.35 if is_scarce else 1.0)))
+            reserve = max(reserve, base_r)
+            reasons.append("前期加工/建造成本材料预留")
+
+        # 5. Provisions / Needs / Orders
+        if g == "[Packs] Pack of Provisions":
+            reserve = max(reserve, 8 if snap.prestige >= 10 else 5)
+            reasons.append("商路发车运营资本")
+        if (cat == "Needs" or g.startswith("[Needs] ")) and g in species_need_pops:
+            reserve = max(reserve, int(round(species_need_pops[g] * 2.0)))
+            reasons.append("匹配居民衣物/服务需求")
+        if g in order_need_goods:
+            reserve += 15
+            reasons.append("进行中女王指令所需物资")
+
+        reserve = max(0, reserve)
+        if hard_locked:
+            route_reserve = reserve
+        elif is_trade_pack:
+            route_reserve = 0
+        elif is_renewable:
+            route_reserve = int(reserve * 0.8)
+        else:
+            route_reserve = reserve
+
+        sell_val = float(gm.get("tradingSellValue", 0.3)) / a_scale
+        buy_val = float(gm.get("tradingBuyValue", 1.0)) / a_scale
+        if g == "[Mat Processed] Parts":
+            unit_val = max(8.0 * diff_mult, buy_val * 1.2)
+        elif g in ("Hearth Parts", "[Mat Processed] Wildfire Essence"):
+            unit_val = max(11.0 * diff_mult, buy_val * 1.2)
+        elif g in ("[Tools] Simple Tools", "[Tools] Infused Tools"):
+            unit_val = max(6.5 * diff_mult, buy_val * 1.2)
+        elif is_trade_pack:
+            unit_val = sell_val * 0.65
+        elif (cat == "Valuable" or g.startswith("[Valuable] ")) and not is_scarce and reserve == 0:
+            unit_val = sell_val * 0.85
+        else:
+            base_val = max(sell_val * 1.45, buy_val * (0.62 if is_renewable else 0.80))
+            unit_val = base_val * diff_mult
+            if is_scarce:
+                unit_val *= 1.25
+            if is_renewable:
+                unit_val *= 0.78
+            unit_val += min(4.0, float(shadow.get(g, 0.0)) * 0.25)
+
+        out[g] = {
+            "reserve": reserve,
+            "route_reserve": route_reserve,
+            "sellable_surplus": 0 if hard_locked else max(0, stock - reserve),
+            "hard_locked": hard_locked,
+            "is_trade_pack": is_trade_pack,
+            "is_renewable": is_renewable,
+            "strategic_unit_value": round(unit_val, 3),
+            "lock_reason": "；".join(dict.fromkeys(reasons)) if reasons else "常规储备",
+        }
+    return out

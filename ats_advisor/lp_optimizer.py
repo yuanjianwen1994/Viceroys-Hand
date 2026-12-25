@@ -7,7 +7,7 @@ import numpy as np
 from scipy.optimize import linprog
 
 from ats_advisor.game_db import GameDB
-from ats_advisor.mechanics import prestige_modifiers
+from ats_advisor.mechanics import CORE_LOCKED_GOODS, amber_unit_scale, biome_resource_profile, prestige_modifiers
 from ats_advisor.models import BuildingInstance, SettlementSnapshot
 
 
@@ -181,6 +181,14 @@ def solve_settlement_lp(
 
     prod_cats = {"workshop", "camp", "gatherer", "fishing", "farm", "mine", "rain_catcher", "blight_post"}
     bld_var_groups: list[tuple[BuildingInstance, bool, list[int]]] = []
+    best_built_grade: dict[str, int] = {}
+    for b in snap.buildings:
+        if b.workplaces <= 0:
+            continue
+        for rec in db.get_building(b.model).get("recipes") or []:
+            og = rec.get("producedGood", "")
+            if og:
+                best_built_grade[og] = max(best_built_grade.get(og, 0), int(rec.get("grade", 0)))
 
     for b, is_cand in all_buildings:
         if b.category not in prod_cats or b.workplaces <= 0:
@@ -233,8 +241,12 @@ def solve_settlement_lp(
                 combos = [[]]
 
             for combo in combos:
-                # Tiny tie-break bonus for higher star grade & comfort match & built (vs candidate)
-                star_bonus = 0.04 * grade + (0.0 if is_cand else 0.02)
+                # Tiny tie-break bonus for higher star grade; penalize recipes strictly dominated by an already-built building
+                best_g = best_built_grade.get(out_good, grade)
+                if not is_cand and b.category == "workshop" and grade < best_g:
+                    star_bonus = -0.06 * (best_g - grade)
+                else:
+                    star_bonus = 0.04 * grade + (0.0 if is_cand else 0.02)
                 c_idx = len(cols)
                 cols.append({
                     "kind": "work",
@@ -313,34 +325,54 @@ def solve_settlement_lp(
             "obj": val,
         })
 
-    # Trade export variables sell[g]
+    # Trade export variables sell[g] (exclude core locked assets; reflect P10 trader penalty)
     sell_vars: list[int] = []
     tmult = mods["trade_value_mult"]
+    a_scale = amber_unit_scale(db)
+    bprof = biome_resource_profile(snap.biome, db)
+    trade_pack_goods = {
+        "[Packs] Pack of Crops",
+        "[Packs] Pack of Building Materials",
+        "[Packs] Pack of Trade Goods",
+        "[Packs] Pack of Luxury Goods",
+    }
     for gname in goods_list:
+        if gname in CORE_LOCKED_GOODS:
+            continue
         gm = db.get_good(gname)
-        sval = float(gm.get("tradingSellValue", 0.0))
+        sval = float(gm.get("tradingSellValue", 0.0)) / a_scale
         if sval > 0.0 and gname != "[Valuable] Amber":
             boost = order_good_boost.get(gname, 0.0)
+            if gname in trade_pack_goods:
+                sell_obj = sval * 1.35 + boost
+            elif snap.prestige >= 10:
+                sell_obj = sval * tmult * 0.75 + boost
+            else:
+                sell_obj = sval * tmult * 1.2 + boost
             sell_vars.append(len(cols))
             cols.append({
                 "kind": "sell",
                 "good": gname,
                 "ub": 10.0,
-                "obj": sval * tmult * 1.4 + boost,
+                "obj": sell_obj,
             })
 
-    # Strategic stockpile / value for building materials & tools
+    # Strategic stockpile / value scaled by difficulty & biome scarcity
     stockpile_vars: list[int] = []
+    b_mult = mods["building_cost_mult"]
+    f_mult = mods["fuel_burn_mult"] * (1.25 if bprof["wood_scarce"] else 1.0)
+    bl_mult = mods["blight_corruption_mult"]
     priority_goods = {
-        "[Mat Processed] Planks": 0.65,
-        "[Mat Processed] Bricks": 0.65,
-        "[Mat Processed] Fabric": 0.65,
+        "[Mat Processed] Planks": 0.65 * b_mult,
+        "[Mat Processed] Bricks": 0.65 * b_mult,
+        "[Mat Processed] Fabric": 0.65 * b_mult,
         "[Tools] Simple Tools": 2.40,
         "[Packs] Pack of Provisions": 1.15,
-        "[Mat Raw] Wood": 0.22,
-        "[Crafting] Coal": 0.60,
-        "[Crafting] Oil": 0.60,
-        "Purging Fire": 0.80,
+        "[Mat Raw] Wood": 0.22 * f_mult,
+        "[Crafting] Coal": 0.60 * f_mult,
+        "[Crafting] Oil": 0.60 * f_mult,
+        "[Crafting] Sea Marrow": 0.65 * f_mult,
+        "Purging Fire": 0.80 * bl_mult,
     }
     for gname, pval in priority_goods.items():
         if gname in g_idx:

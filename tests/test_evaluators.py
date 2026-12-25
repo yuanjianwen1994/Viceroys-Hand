@@ -12,6 +12,7 @@ from ats_advisor.evaluators import (
 )
 from ats_advisor.game_db import GameDB
 from ats_advisor.lp_optimizer import solve_settlement_lp
+from ats_advisor.mechanics import compute_strategic_reserves
 from ats_advisor.models import (
     BlueprintPickState,
     BuildingInstance,
@@ -121,3 +122,162 @@ def test_embarkation_knapsack_respects_budget() -> None:
     rec = evaluate_embarkation(emb, db)
     assert rec is not None
     assert "商队 #2" in rec.best_option
+
+
+def test_a20_early_game_blocks_selling_core_and_survival_goods() -> None:
+    db = GameDB()
+    snap = SettlementSnapshot(
+        biome="Royal Woodlands",
+        prestige=20,
+        year=1,
+        season=0,
+        species={"Human": SpeciesState(name="Human", population=5), "Harpy": SpeciesState(name="Harpy", population=4)},
+        goods={
+            "[Valuable] Amber": 0,
+            "[Mat Processed] Parts": 25,
+            "[Mat Processed] Wildfire Essence": 4,
+            "[Tools] Simple Tools": 16,
+            "[Crafting] Coal": 20,
+            "[Food Raw] Eggs": 30,
+            "[Mat Raw] Clay": 30,
+        },
+        trader=TraderVisitState(
+            present=True,
+            trader="Trader 1 - Zhorg",
+            goods={"[Mat Raw] Wood": 40},
+        ),
+    )
+    lp = solve_settlement_lp(snap, db)
+    rec = evaluate_trade(snap, db, lp)
+    assert rec is not None
+    sells = [o for o in rec.options if o.get("kind") in ("trader_sell", "trader_combo")]
+    assert len(sells) == 0
+    assert rec.options[0]["kind"] == "hold_assets"
+    assert "P20" in rec.options[0]["reasons"][0]
+
+
+def test_a20_2ply_combo_uses_trade_packs_to_buy_high_roi_perk_not_parts() -> None:
+    db = GameDB()
+    snap = SettlementSnapshot(
+        biome="Royal Woodlands",
+        prestige=20,
+        year=3,
+        season=1,
+        hostility=HostilityState(points=240, level=2, multiplier=3.0),
+        species={"Human": SpeciesState(name="Human", population=6), "Beaver": SpeciesState(name="Beaver", population=5)},
+        goods={
+            "[Valuable] Amber": 4,
+            "[Mat Processed] Parts": 22,
+            "[Packs] Pack of Trade Goods": 10,
+            "[Food Raw] Eggs": 40,
+            "[Mat Raw] Wood": 60,
+        },
+        trader=TraderVisitState(
+            present=True,
+            trader="Trader 3 - Sahilda",
+            offered_effects=[{"name": "LessHostilityPerWoodcutter", "price": 14}],
+        ),
+    )
+    lp = solve_settlement_lp(snap, db)
+    rec = evaluate_trade(snap, db, lp)
+    assert rec is not None
+    combos = [o for o in rec.options if o.get("kind") == "trader_combo"]
+    assert len(combos) >= 1
+    assert "Pack of Trade Goods" in combos[0]["id"]
+    assert all("Parts" not in o["id"] for o in rec.options if o.get("kind") in ("trader_sell", "trader_combo"))
+
+
+def test_biome_scarcity_adjusts_coal_and_stone_reserves() -> None:
+    db = GameDB()
+    rocky = SettlementSnapshot(
+        biome="Rocky Ravine",
+        prestige=20,
+        year=2,
+        species={"Human": SpeciesState(name="Human", population=6)},
+        goods={"[Crafting] Coal": 22, "[Mat Raw] Wood": 20, "[Food Raw] Roots": 40},
+    )
+    ashen = SettlementSnapshot(
+        biome="Ashen Thicket",
+        prestige=0,
+        year=2,
+        species={"Human": SpeciesState(name="Human", population=6)},
+        goods={"[Crafting] Coal": 70, "[Mat Raw] Wood": 120, "[Food Raw] Roots": 80},
+    )
+    r_rocky = compute_strategic_reserves(rocky, db)
+    r_ashen = compute_strategic_reserves(ashen, db)
+    assert r_rocky["[Crafting] Coal"]["sellable_surplus"] == 0
+    assert r_ashen["[Crafting] Coal"]["sellable_surplus"] > 0
+
+
+def test_trade_route_blocks_starvation_and_prioritizes_safe_route_at_p20() -> None:
+    db = GameDB()
+    snap = SettlementSnapshot(
+        biome="Royal Woodlands",
+        prestige=20,
+        year=2,
+        species={"Human": SpeciesState(name="Human", population=6), "Foxes": SpeciesState(name="Foxes", population=4)},
+        goods={
+            "[Valuable] Amber": 2,
+            "[Packs] Pack of Provisions": 10,
+            "[Packs] Pack of Crops": 8,
+            "[Food Raw] Eggs": 18,
+        },
+        trade_routes=[
+            TradeRouteOffer(town_id=1, town_name="T1", standing_level=0, good_name="[Food Raw] Eggs", good_amount=15, price_amber=9, fuel_provisions=1, travel_time=90.0, accepted=False),
+            TradeRouteOffer(town_id=2, town_name="T2", standing_level=1, good_name="[Packs] Pack of Crops", good_amount=5, price_amber=10, fuel_provisions=2, travel_time=90.0, accepted=False),
+        ],
+    )
+    lp = solve_settlement_lp(snap, db)
+    rec = evaluate_trade(snap, db, lp)
+    assert rec is not None
+    assert "Pack of Crops" in rec.options[0]["id"]
+    assert rec.options[0]["ready"] is True
+    eggs_opt = next(o for o in rec.options if "Eggs" in o["id"])
+    assert eggs_opt["ready"] is False
+    assert "战略保留线" in " ".join(eggs_opt["reasons"])
+
+
+def test_blueprint_penalizes_expensive_workshop_below_kiln_carpenter_lumbermill() -> None:
+    db = GameDB()
+    for p in (0, 20):
+        snap = SettlementSnapshot(
+            biome="Royal Woodlands",
+            prestige=p,
+            year=1,
+            season=0,
+            species={
+                "Human": SpeciesState(name="Human", population=3),
+                "Harpy": SpeciesState(name="Harpy", population=4),
+                "Beaver": SpeciesState(name="Beaver", population=3),
+            },
+            goods={
+                "[Mat Raw] Wood": 30,
+                "[Food Raw] Eggs": 30,
+                "[Mat Raw] Clay": 20,
+                "[Mat Raw] Plant Fiber": 20,
+            },
+            buildings=[
+                BuildingInstance(id=1, model="Small Hearth", category="hearth", workplaces=1),
+                BuildingInstance(id=2, model="Woodcutters Camp", category="camp", workplaces=3),
+                BuildingInstance(id=3, model="Crude Workstation", category="workshop", workplaces=2),
+            ],
+            blueprint_pick=BlueprintPickState(
+                options=[
+                    {"building": "Workshop"},
+                    {"building": "Lumbermill"},
+                    {"building": "Carpenter"},
+                    {"building": "Kiln"},
+                    {"building": "Clothier"},
+                ]
+            ),
+        )
+        lp = solve_settlement_lp(snap, db)
+        rec = evaluate_blueprints(snap, db, lp)
+        assert rec is not None
+        by_id = {o["id"]: o for o in rec.options}
+        assert by_id["Workshop"]["score"] < by_id["Lumbermill"]["score"]
+        assert by_id["Workshop"]["score"] < by_id["Carpenter"]["score"]
+        assert by_id["Workshop"]["score"] < by_id["Kiln"]["score"]
+        if p == 20:
+            assert by_id["Workshop"]["score"] < 5.0
+            assert by_id["Workshop"]["cost_penalty"] > 7.45
