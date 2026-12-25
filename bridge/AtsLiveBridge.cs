@@ -133,13 +133,21 @@ namespace AtsLiveBridge
     public sealed class BridgeBehaviour : MonoBehaviour
     {
         private const int Port = 27182;
-        private const string BridgeVersion = "1.1.1";
+        private const string BridgeVersion = "1.2.0";
         private static readonly JsonSerializerSettings SafeJsonSettings = new JsonSerializerSettings
         {
             ReferenceLoopHandling = ReferenceLoopHandling.Ignore,
             MaxDepth = 16,
             NullValueHandling = NullValueHandling.Ignore
         };
+
+        private sealed class IconRequest
+        {
+            public string Key;
+            public string Kind;
+            public string Id;
+            public ManualResetEvent Done;
+        }
 
         private TcpListener _listener;
         private Thread _serverThread;
@@ -148,6 +156,11 @@ namespace AtsLiveBridge
         private bool _dbBuilt = false;
         private volatile string _lastError = "";
         private string _lastLoggedError = "";
+
+        private readonly object _iconLock = new object();
+        private readonly Dictionary<string, byte[]> _iconCache = new Dictionary<string, byte[]>();
+        private readonly Dictionary<string, IconRequest> _pendingIcons = new Dictionary<string, IconRequest>();
+        private readonly Queue<IconRequest> _iconQueue = new Queue<IconRequest>();
 
         private volatile byte[] _healthBytes = Encoding.UTF8.GetBytes("{\"ok\":true,\"initializing\":true}");
         private volatile byte[] _stateBytes = Encoding.UTF8.GetBytes("{\"mode\":\"initializing\"}");
@@ -215,15 +228,41 @@ namespace AtsLiveBridge
                             if (string.IsNullOrEmpty(hdr)) break;
                         }
                         var parts = reqLine.Split(' ');
-                        var path = parts.Length >= 2 ? parts[1] : "/";
-                        int qIdx = path.IndexOf('?');
-                        if (qIdx >= 0) path = path.Substring(0, qIdx);
+                        var rawUrl = parts.Length >= 2 ? parts[1] : "/";
+                        var path = rawUrl;
+                        var query = "";
+                        int qIdx = rawUrl.IndexOf('?');
+                        if (qIdx >= 0)
+                        {
+                            path = rawUrl.Substring(0, qIdx);
+                            query = rawUrl.Substring(qIdx + 1);
+                        }
 
                         byte[] body;
                         string status = "200 OK";
+                        string contentType = "application/json; charset=utf-8";
+                        string cacheControl = "no-store";
+
                         if (path == "/api/health") body = _healthBytes;
                         else if (path == "/api/state") body = _stateBytes;
                         else if (path == "/api/db") body = _dbBytes;
+                        else if (path == "/api/icon")
+                        {
+                            string kind = ParseQueryParam(query, "kind");
+                            string itemId = ParseQueryParam(query, "id");
+                            byte[] png = GetOrRequestIcon(kind, itemId);
+                            if (png != null && png.Length > 0)
+                            {
+                                body = png;
+                                contentType = "image/png";
+                                cacheControl = "public, max-age=86400";
+                            }
+                            else
+                            {
+                                status = "404 Not Found";
+                                body = Encoding.UTF8.GetBytes("{\"error\":\"icon_not_found\"}");
+                            }
+                        }
                         else
                         {
                             status = "404 Not Found";
@@ -231,8 +270,9 @@ namespace AtsLiveBridge
                         }
 
                         var header = "HTTP/1.1 " + status + "\r\n"
-                            + "Content-Type: application/json; charset=utf-8\r\n"
+                            + "Content-Type: " + contentType + "\r\n"
                             + "Content-Length: " + body.Length + "\r\n"
+                            + "Cache-Control: " + cacheControl + "\r\n"
                             + "Access-Control-Allow-Origin: *\r\n"
                             + "Connection: close\r\n\r\n";
                         var hdrBytes = Encoding.ASCII.GetBytes(header);
@@ -245,8 +285,80 @@ namespace AtsLiveBridge
             }
         }
 
+        private static string ParseQueryParam(string query, string key)
+        {
+            if (string.IsNullOrEmpty(query)) return "";
+            var segs = query.Split('&');
+            for (int i = 0; i < segs.Length; i++)
+            {
+                var seg = segs[i];
+                int eq = seg.IndexOf('=');
+                if (eq <= 0) continue;
+                var k = Uri.UnescapeDataString(seg.Substring(0, eq).Replace('+', ' '));
+                if (k == key)
+                {
+                    return Uri.UnescapeDataString(seg.Substring(eq + 1).Replace('+', ' '));
+                }
+            }
+            return "";
+        }
+
+        private byte[] GetOrRequestIcon(string kind, string itemId)
+        {
+            if (string.IsNullOrEmpty(kind) || string.IsNullOrEmpty(itemId) || itemId.Length > 200)
+                return null;
+            string key = kind + "|" + itemId;
+            IconRequest req = null;
+            lock (_iconLock)
+            {
+                byte[] cached;
+                if (_iconCache.TryGetValue(key, out cached))
+                {
+                    return cached;
+                }
+                if (!_pendingIcons.TryGetValue(key, out req))
+                {
+                    if (_iconQueue.Count >= 64) return null;
+                    req = new IconRequest
+                    {
+                        Key = key,
+                        Kind = kind,
+                        Id = itemId,
+                        Done = new ManualResetEvent(false)
+                    };
+                    _pendingIcons[key] = req;
+                    _iconQueue.Enqueue(req);
+                }
+            }
+
+            if (req != null)
+            {
+                req.Done.WaitOne(1800);
+            }
+
+            lock (_iconLock)
+            {
+                byte[] cached;
+                if (_iconCache.TryGetValue(key, out cached))
+                {
+                    return cached;
+                }
+            }
+            return null;
+        }
+
         private void Update()
         {
+            try
+            {
+                var mainEarly = MainController.Instance;
+                if (mainEarly != null)
+                {
+                    ProcessPendingIcons(mainEarly);
+                }
+            }
+            catch { }
+
             float now = Time.unscaledTime;
             if (now < _nextSampleTime) return;
             _nextSampleTime = now + 0.5f;
@@ -288,6 +400,7 @@ namespace AtsLiveBridge
                     { "inSettlement", inSettlement },
                     { "locale", locale },
                     { "hasDb", _dbBuilt },
+                    { "supportsIcons", true },
                     { "lastError", _lastError },
                     { "timestamp", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() }
                 };
@@ -1068,6 +1181,190 @@ namespace AtsLiveBridge
                 root["sectionErrors"] = sectionErrors;
             }
             return JsonConvert.SerializeObject(root, SafeJsonSettings);
+        }
+
+        private void ProcessPendingIcons(IController main)
+        {
+            if (main == null || main.Settings == null) return;
+            int budget = 6;
+            while (budget > 0)
+            {
+                IconRequest req = null;
+                lock (_iconLock)
+                {
+                    if (_iconQueue.Count == 0) break;
+                    req = _iconQueue.Dequeue();
+                }
+                budget--;
+                if (req == null) continue;
+
+                byte[] result = new byte[0];
+                try
+                {
+                    Sprite sp = LookupSprite(main, req.Kind, req.Id);
+                    if (sp != null)
+                    {
+                        int maxDim = req.Kind == "race_wide" ? 256 : 128;
+                        byte[] encoded = EncodeSpriteToPng(sp, maxDim);
+                        if (encoded != null && encoded.Length > 0)
+                        {
+                            result = encoded;
+                        }
+                    }
+                }
+                catch { }
+                finally
+                {
+                    lock (_iconLock)
+                    {
+                        if (_iconCache.Count >= 512)
+                        {
+                            _iconCache.Clear();
+                        }
+                        _iconCache[req.Key] = result;
+                        _pendingIcons.Remove(req.Key);
+                    }
+                    try { req.Done.Set(); } catch { }
+                }
+            }
+        }
+
+        private static Sprite LookupSprite(IController main, string kind, string id)
+        {
+            var s = main.Settings;
+            if (s == null || string.IsNullOrEmpty(id)) return null;
+            try
+            {
+                if (kind == "race")
+                {
+                    var rm = s.GetRace(id);
+                    return rm != null ? (rm.icon != null ? rm.icon : rm.roundIcon) : null;
+                }
+                if (kind == "race_round")
+                {
+                    var rm = s.GetRace(id);
+                    return rm != null ? (rm.roundIcon != null ? rm.roundIcon : rm.icon) : null;
+                }
+                if (kind == "race_wide")
+                {
+                    var rm = s.GetRace(id);
+                    return rm != null ? (rm.widePortrait != null ? rm.widePortrait : rm.icon) : null;
+                }
+                if (kind == "good")
+                {
+                    var sp = s.GetGoodIcon(id);
+                    if (sp != null) return sp;
+                    var gm = s.GetGood(id);
+                    return gm != null ? gm.icon : null;
+                }
+                if (kind == "building")
+                {
+                    var bm = s.GetBuilding(id);
+                    return bm != null ? bm.icon : null;
+                }
+                if (kind == "biome")
+                {
+                    var biom = s.GetBiome(id);
+                    return biom != null ? biom.icon : null;
+                }
+                if (kind == "effect")
+                {
+                    var em = s.GetEffect(id);
+                    return em != null ? em.GetIcon() : null;
+                }
+                if (kind == "order")
+                {
+                    var om = s.GetOrder(id);
+                    return om != null ? om.GetIcon() : null;
+                }
+                if (kind == "trader")
+                {
+                    var tm = s.GetTrader(id);
+                    return tm != null ? tm.icon : null;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private static byte[] EncodeSpriteToPng(Sprite sprite, int maxDim)
+        {
+            if (sprite == null) return null;
+            Texture2D tex = sprite.texture;
+            if (tex == null || tex.width <= 0 || tex.height <= 0) return null;
+
+            float minU = 0f, minV = 0f, maxU = 1f, maxV = 1f;
+            int srcW = tex.width;
+            int srcH = tex.height;
+            bool gotUv = false;
+
+            try
+            {
+                Rect tr = sprite.textureRect;
+                if (tr.width > 1f && tr.height > 1f)
+                {
+                    minU = tr.x / tex.width;
+                    minV = tr.y / tex.height;
+                    maxU = (tr.x + tr.width) / tex.width;
+                    maxV = (tr.y + tr.height) / tex.height;
+                    srcW = Mathf.RoundToInt(tr.width);
+                    srcH = Mathf.RoundToInt(tr.height);
+                    gotUv = true;
+                }
+            }
+            catch { }
+
+            if (!gotUv)
+            {
+                try
+                {
+                    Vector2[] uvs = sprite.uv;
+                    if (uvs != null && uvs.Length > 0)
+                    {
+                        minU = 1f; minV = 1f; maxU = 0f; maxV = 0f;
+                        for (int i = 0; i < uvs.Length; i++)
+                        {
+                            if (uvs[i].x < minU) minU = uvs[i].x;
+                            if (uvs[i].y < minV) minV = uvs[i].y;
+                            if (uvs[i].x > maxU) maxU = uvs[i].x;
+                            if (uvs[i].y > maxV) maxV = uvs[i].y;
+                        }
+                        srcW = Mathf.Max(16, Mathf.RoundToInt((maxU - minU) * tex.width));
+                        srcH = Mathf.Max(16, Mathf.RoundToInt((maxV - minV) * tex.height));
+                    }
+                }
+                catch { }
+            }
+
+            float scale = Mathf.Min(1f, (float)maxDim / (float)Mathf.Max(srcW, srcH));
+            int outW = Mathf.Max(16, Mathf.RoundToInt(srcW * scale));
+            int outH = Mathf.Max(16, Mathf.RoundToInt(srcH * scale));
+
+            RenderTexture prevRt = RenderTexture.active;
+            RenderTexture rt = null;
+            Texture2D dst = null;
+            try
+            {
+                rt = RenderTexture.GetTemporary(outW, outH, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Default);
+                RenderTexture.active = rt;
+                GL.Clear(true, true, new Color(0f, 0f, 0f, 0f));
+                Graphics.Blit(tex, rt, new Vector2(maxU - minU, maxV - minV), new Vector2(minU, minV));
+
+                dst = new Texture2D(outW, outH, TextureFormat.RGBA32, false);
+                dst.ReadPixels(new Rect(0f, 0f, outW, outH), 0, 0);
+                dst.Apply();
+                return ImageConversion.EncodeToPNG(dst);
+            }
+            catch
+            {
+                return null;
+            }
+            finally
+            {
+                RenderTexture.active = prevRt;
+                if (rt != null) RenderTexture.ReleaseTemporary(rt);
+                if (dst != null) UnityEngine.Object.Destroy(dst);
+            }
         }
 
         private void OnApplicationQuit()

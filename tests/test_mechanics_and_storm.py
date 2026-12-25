@@ -6,13 +6,14 @@ import pytest
 from ats_advisor.game_db import GameDB
 from ats_advisor.mechanics import (
     blightrot_storm_forecast,
+    detect_settlement_archetype,
     impatience_forecast,
     prestige_modifiers,
     project_species_resolve,
     species_resolve_threshold,
     species_rpm,
 )
-from ats_advisor.models import BlightState, BuildingInstance, HostilityState, SettlementSnapshot, SpeciesState
+from ats_advisor.models import BlightState, BuildingInstance, CornerstonePickState, HostilityState, SettlementSnapshot, SpeciesState
 from ats_advisor.storm_solver import solve_storm_and_micro
 
 
@@ -108,3 +109,54 @@ def test_blightrot_forecast() -> None:
     assert fc["danger"] is True
     assert fc["recommended_fighters"] >= 1
     assert fc["unmitigated_storm_corruption_pct"] > 100.0
+
+
+def test_archetype_detection_distinguishes_trade_tools_and_rainpunk() -> None:
+    db = GameDB()
+    trade_snap = SettlementSnapshot(
+        year=4,
+        goods={"[Valuable] Amber": 35, "[Packs] Pack of Trade Goods": 12},
+        buildings=[BuildingInstance(id=1, model="Guild House", category="institution", workplaces=2)],
+        cornerstone_pick=CornerstonePickState(active_cornerstones=["Protected Trade"]),
+    )
+    tools_snap = SettlementSnapshot(
+        biome="Scarlet Orchard",
+        year=3,
+        goods={"[Tools] Simple Tools": 14},
+        species={"Foxes": SpeciesState(name="Foxes", population=6)},
+        buildings=[BuildingInstance(id=1, model="Toolshop", category="workshop", workplaces=2, assigned_workers=2)],
+    )
+    rain_snap = SettlementSnapshot(
+        year=4,
+        goods={"[Crafting] Coal": 40},
+        buildings=[
+            BuildingInstance(id=1, model="Kiln", category="workshop", workplaces=2, assigned_workers=2, engines=[1, 1]),
+            BuildingInstance(id=2, model="Temple", category="institution", workplaces=2),
+        ],
+    )
+    a_trade = detect_settlement_archetype(trade_snap, db)
+    a_tools = detect_settlement_archetype(tools_snap, db)
+    a_rain = detect_settlement_archetype(rain_snap, db)
+    assert a_trade["primary"]["id"] == "trade_engine"
+    assert a_trade["target_pop_max"] >= 38
+    assert a_tools["primary"]["id"] == "tools_explorer"
+    assert a_rain["primary"]["id"] == "hostility_rainpunk"
+
+
+def test_consumption_control_keeps_produced_complex_food_enabled() -> None:
+    db = GameDB()
+    snap = SettlementSnapshot(
+        year=3,
+        season=0,
+        species={"Harpy": SpeciesState(name="Harpy", population=6, current_resolve=8.5, target_resolve=8.5)},
+        goods={"[Food Processed] Jerky": 20, "[Needs] Coats": 10, "[Food Raw] Roots": 80},
+        buildings=[
+            BuildingInstance(id=1, model="Small Hearth", category="hearth", workplaces=1, assigned_workers=1),
+            BuildingInstance(id=2, model="Smokehouse", category="workshop", workplaces=2, assigned_workers=2, active_recipes=["Jerky"]),
+        ],
+        consumption_permits={"Harpy": {"[Food Processed] Jerky": True, "[Needs] Coats": True}},
+    )
+    res = solve_storm_and_micro(snap, db)
+    locks = [c["good"] for c in res["consumption_advice"] if c["action"] == "LOCK"]
+    assert "[Food Processed] Jerky" not in locks
+    assert "[Needs] Coats" in locks

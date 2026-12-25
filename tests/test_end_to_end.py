@@ -108,12 +108,14 @@ def test_bridge_dll_and_mock_install_uninstall(tmp_path: pathlib.Path, monkeypat
     shutil.rmtree(mock_game)
 
 
-def test_stale_bridge_falls_back_to_active_save(tmp_path: pathlib.Path) -> None:
+def test_stale_bridge_falls_back_to_active_save(tmp_path: pathlib.Path, monkeypatch) -> None:
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
     save_dir = pathlib.Path(os.environ.get("USERPROFILE", "")) / r"AppData\LocalLow\Eremite Games\Against the Storm"
     if not (save_dir / "Save.save").exists():
         return
+    mtime = (save_dir / "Save.save").stat().st_mtime
+    monkeypatch.setattr("ats_advisor.telemetry.time.time", lambda: mtime + 60.0)
 
     class MockBrokenBridge(BaseHTTPRequestHandler):
         def log_message(self, *args) -> None:
@@ -153,12 +155,14 @@ def test_stale_bridge_falls_back_to_active_save(tmp_path: pathlib.Path) -> None:
     assert snap_after.source == "save_file"
 
 
-def test_healthy_bridge_in_menu_returns_live_menu_preview() -> None:
+def test_healthy_bridge_in_menu_returns_live_menu_preview(monkeypatch) -> None:
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
     save_dir = pathlib.Path(os.environ.get("USERPROFILE", "")) / r"AppData\LocalLow\Eremite Games\Against the Storm"
     if not (save_dir / "Save.save").exists():
         return
+    mtime = (save_dir / "Save.save").stat().st_mtime
+    monkeypatch.setattr("ats_advisor.telemetry.time.time", lambda: mtime + 60.0)
 
     class MockHealthyMenuBridge(BaseHTTPRequestHandler):
         def log_message(self, *args) -> None:

@@ -281,3 +281,71 @@ def test_blueprint_penalizes_expensive_workshop_below_kiln_carpenter_lumbermill(
         if p == 20:
             assert by_id["Workshop"]["score"] < 5.0
             assert by_id["Workshop"]["cost_penalty"] > 7.45
+
+
+def test_newcomers_encourages_healthy_growth_at_16_pop() -> None:
+    db = GameDB()
+    snap = SettlementSnapshot(
+        prestige=20,
+        year=3,
+        season=0,
+        hostility=HostilityState(points=150, level=1, multiplier=3.0),
+        species={
+            "Human": SpeciesState(name="Human", population=8),
+            "Harpy": SpeciesState(name="Harpy", population=8),
+        },
+        goods={"[Food Raw] Roots": 80, "[Food Processed] Jerky": 20},
+        buildings=[
+            BuildingInstance(id=1, model="Small Hearth", category="hearth", workplaces=1, assigned_workers=1),
+            BuildingInstance(id=2, model="Woodcutters Camp", category="camp", workplaces=3, assigned_workers=3),
+            BuildingInstance(id=3, model="Smokehouse", category="workshop", workplaces=2, assigned_workers=2),
+        ],
+        newcomers=[
+            NewcomerGroup(index=0, races={"Harpy": 3, "Human": 1}, goods={"[Food Raw] Roots": 10}),
+            NewcomerGroup(index=1, races={"Beaver": 2}, goods={}),
+        ],
+    )
+    lp = solve_settlement_lp(snap, db)
+    rec = evaluate_newcomers(snap, db, lp)
+    assert rec is not None
+    assert rec.options[0]["score"] > 10.0
+    assert "推荐接收" in rec.action_summary
+
+
+def test_trader_buy_recommends_tools_resolve_push_and_workshop_inputs() -> None:
+    db = GameDB()
+    snap = SettlementSnapshot(
+        prestige=12,
+        year=4,
+        season=0,
+        reputation=8.0,
+        species={
+            "Harpy": SpeciesState(name="Harpy", population=6, current_resolve=12.0, target_resolve=12.0),
+            "Beaver": SpeciesState(name="Beaver", population=5, current_resolve=14.0, target_resolve=14.0),
+        },
+        goods={"[Valuable] Amber": 35, "[Food Raw] Roots": 80, "[Mat Raw] Wood": 80},
+        buildings=[
+            BuildingInstance(id=1, model="Small Hearth", category="hearth", workplaces=1, assigned_workers=1),
+            BuildingInstance(id=2, model="Bakery", category="workshop", workplaces=2, assigned_workers=2),
+        ],
+        trader=TraderVisitState(
+            present=True,
+            trader="Trader 2 - Brass Order",
+            goods={
+                "[Tools] Simple Tools": 10,
+                "[Needs] Coats": 20,
+                "[Crafting] Flour": 25,
+            },
+            offered_effects=[{"name": "LessHostilityPerWoodcutter", "price": 14}],
+        ),
+    )
+    lp = solve_settlement_lp(snap, db)
+    rec = evaluate_trade(snap, db, lp)
+    assert rec is not None
+    buy_ids = {o["id"]: o for o in rec.options if o.get("kind") == "trader_buy"}
+    assert "buy_perk:LessHostilityPerWoodcutter" in buy_ids
+    assert "buy:[Tools] Simple Tools" in buy_ids
+    assert "buy:[Needs] Coats" in buy_ids
+    assert "buy:[Crafting] Flour" in buy_ids
+    assert "冲声望" in buy_ids["buy:[Needs] Coats"]["label"]
+    assert "推荐买入" in rec.action_summary

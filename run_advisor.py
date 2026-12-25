@@ -61,7 +61,11 @@ def print_cli_report(payload: dict) -> None:
     bns = lp.get("bottlenecks") or []
     if bns:
         print("🔍 瓶颈影子价:", ", ".join(f"{b['label']}({b['shadow_price']})" for b in bns[:5]))
-    print("🏁 路线图:", (rep.get("win_roadmap") or {}).get("summary", ""))
+    rm = rep.get("win_roadmap") or {}
+    arch = (rm.get("archetype") or {}).get("primary")
+    if arch:
+        print(f"🧭 推荐流派: {arch.get('name')} (目标人口 {rm['archetype'].get('target_pop_min')}–{rm['archetype'].get('target_pop_max')}人)")
+    print("🏁 路线图:", rm.get("summary", ""))
 
 
 def main() -> int:

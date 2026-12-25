@@ -21,6 +21,7 @@ hiddenimports = [
     "scipy.optimize._highs._highs_constants",
     "scipy.sparse.csgraph._validation",
     "scipy._lib.messagestream",
+    "PySide6.QtSvg",
 ]
 
 excludes = [

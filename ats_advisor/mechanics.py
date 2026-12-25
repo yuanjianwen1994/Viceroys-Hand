@@ -555,3 +555,182 @@ def compute_strategic_reserves(
             "lock_reason": "；".join(dict.fromkeys(reasons)) if reasons else "常规储备",
         }
     return out
+
+
+_ARCHETYPE_META: dict[str, dict[str, Any]] = {
+    "trade_engine": {
+        "id": "trade_engine",
+        "name": "💰 贸易印钞流",
+        "target_pop": (28, 42),
+        "win_channels": ["商路与商人买空特性/蓝图", "购买工具开箱/Guild House声望", "高人口量产贸易包"],
+    },
+    "tools_explorer": {
+        "id": "tools_explorer",
+        "name": "🛠️ 工具开箱与事件流",
+        "target_pop": (22, 32),
+        "win_channels": ["简单/浸渍工具开启危险与禁忌货箱", "高效率解空地事件直接拿声望", "女王指令补齐胜利"],
+    },
+    "resolve_service": {
+        "id": "resolve_service",
+        "name": "😊 复合食物与服务流",
+        "target_pop": (24, 34),
+        "win_channels": ["复合食物与服务建筑冲刺满意度", "配合偏袒突破声望阈值", "指令与事件辅助"],
+    },
+    "hostility_rainpunk": {
+        "id": "hostility_rainpunk",
+        "name": "🔥 献祭控敌与雨朋克流",
+        "target_pop": (26, 38),
+        "win_channels": ["圣殿/修道院/窑炉压低森林敌意", "雨朋克引擎高速产线", "稳固风暴后声望/事件收割"],
+    },
+    "orders_tempo": {
+        "id": "orders_tempo",
+        "name": "📜 指令与农牧稳健流",
+        "target_pop": (20, 30),
+        "win_channels": ["优先完成女王指令拿声望", "开启危险空地事件拿声望与资源", "中期依蓝图转贸易/工具/服务收尾"],
+    },
+}
+
+
+def detect_settlement_archetype(
+    snap: SettlementSnapshot,
+    db: GameDB,
+    lp_base: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Detect current winning archetype(s), target population band, and multi-channel roadmap."""
+    scores: dict[str, float] = {
+        "trade_engine": 2.0,
+        "tools_explorer": 2.0,
+        "resolve_service": 2.0,
+        "hostility_rainpunk": 2.0,
+        "orders_tempo": 5.5 if snap.year <= 2 else 2.5,
+    }
+    reasons: dict[str, list[str]] = {k: [] for k in scores}
+
+    building_names = {b.model for b in snap.buildings} | set(snap.unlocked_buildings)
+    b_low = " ".join(building_names).lower()
+    cs_text = " ".join(
+        f"{c} {db.get_effect(c).get('en', '')} {db.get_effect(c).get('desc_en', '')}"
+        for c in (snap.cornerstone_pick.active_cornerstones or [])
+    ).lower()
+
+    lp_outputs = {
+        str(a.get("output_good", ""))
+        for a in (lp_base or {}).get("assignments", [])
+        if not a.get("is_candidate") and float(a.get("recommended_workers", 0.0)) > 0.0
+    }
+
+    # 1. Trade Engine signals
+    if any(k in cs_text for k in ("trade", "amber", "guild", "prosper", "bargain", "route", "merchant")):
+        scores["trade_engine"] += 5.5
+        reasons["trade_engine"].append("持有贸易/琥珀/繁荣类核心基石")
+    trade_blds = {"Guild House", "Forum", "Market", "Provisioner", "Supplier", "Scribe", "Carpenter"}
+    matched_tb = [b for b in building_names if any(tb in b for tb in trade_blds)]
+    if matched_tb:
+        scores["trade_engine"] += 2.5 * min(3, len(matched_tb))
+        reasons["trade_engine"].append(f"拥有贸易/打包关键建筑({len(matched_tb)}座)")
+    amber = snap.goods.get("[Valuable] Amber", 0)
+    packs_cnt = sum(
+        snap.goods.get(g, 0)
+        for g in (
+            "[Packs] Pack of Provisions", "[Packs] Pack of Crops",
+            "[Packs] Pack of Building Materials", "[Packs] Pack of Trade Goods", "[Packs] Pack of Luxury Goods",
+        )
+    )
+    if amber >= 18 or packs_cnt >= 10:
+        scores["trade_engine"] += 2.5
+        reasons["trade_engine"].append("琥珀或贸易包存量充沛")
+    if any(r.standing_level >= 1 for r in snap.trade_routes):
+        scores["trade_engine"] += 2.0
+
+    # 2. Tools & Explorer signals
+    tools_cnt = snap.goods.get("[Tools] Simple Tools", 0) + snap.goods.get("[Tools] Infused Tools", 0)
+    if tools_cnt >= 6 or any("Tools" in g or "Copper Bar" in g or "Crystalized Dew" in g for g in lp_outputs):
+        scores["tools_explorer"] += 4.5
+        reasons["tools_explorer"].append("具备工具库存或金属工具链产能")
+    tool_blds = {"Carpenter", "Toolshop", "Smithy", "Smelter", "Explorers", "Mine"}
+    matched_tool_b = [b for b in building_names if any(tb in b for tb in tool_blds)]
+    if matched_tool_b:
+        scores["tools_explorer"] += 2.8 * min(3, len(matched_tool_b))
+        reasons["tools_explorer"].append(f"具备工具/矿冶/探险建筑({len(matched_tool_b)}座)")
+    if any(k in cs_text for k in ("tool", "cache", "glade", "explor", "relic", "scout")):
+        scores["tools_explorer"] += 4.5
+        reasons["tools_explorer"].append("持有开箱/探险/空地事件基石")
+    if snap.species.get("Foxes", SpeciesState("Foxes")).population > 0:
+        scores["tools_explorer"] += 1.5
+    if snap.biome in ("Scarlet Orchard", "Moorlands", "Sealed Biome"):
+        scores["tools_explorer"] += 1.5
+
+    # 3. Resolve & Service signals
+    inst_cnt = sum(1 for b in snap.buildings if b.category == "institution")
+    if inst_cnt >= 1:
+        scores["resolve_service"] += 4.0 * min(2, inst_cnt)
+        reasons["resolve_service"].append(f"已建服务建筑({inst_cnt}座)")
+    cfood_blds = {"Smokehouse", "Bakery", "Cookhouse", "Beanery", "Grill", "Butcher", "Cellar", "Granary"}
+    cfood_cnt = sum(1 for b in building_names if any(cb in b for cb in cfood_blds))
+    if cfood_cnt >= 2:
+        scores["resolve_service"] += 3.5
+        reasons["resolve_service"].append("多座复合食物工坊成型")
+    fast_res_pop = sum(
+        snap.species.get(r, SpeciesState(r)).population
+        for r in ("Harpy", "Foxes", "Lizard")
+    )
+    if fast_res_pop >= 6:
+        scores["resolve_service"] += 2.0
+    if any(sp.reputation_gained >= 1.0 for sp in snap.species.values()):
+        scores["resolve_service"] += 2.5
+
+    # 4. Hostility & Rainpunk signals
+    if any(k in b_low for k in ("temple", "monastery", "kiln", "druid")):
+        scores["hostility_rainpunk"] += 4.0
+        reasons["hostility_rainpunk"].append("拥有压敌意/产煤油核心建筑")
+    active_engines = sum(sum(1 for lv in b.engines if lv > 0) for b in snap.buildings if b.category == "workshop")
+    if active_engines >= 2:
+        scores["hostility_rainpunk"] += 2.5
+        reasons["hostility_rainpunk"].append("雨朋克引擎正在加速产出")
+    if any(k in cs_text for k in ("hostility", "baptism", "burnt", "flame", "blight", "sacrifice", "corruption")):
+        scores["hostility_rainpunk"] += 4.5
+        reasons["hostility_rainpunk"].append("持有降敌意/献祭/腐化收益基石")
+    fuel_stock = snap.goods.get("[Crafting] Coal", 0) + snap.goods.get("[Crafting] Oil", 0) + snap.goods.get("[Crafting] Sea Marrow", 0)
+    if fuel_stock >= 25:
+        scores["hostility_rainpunk"] += 1.8
+
+    # 5. Orders & Agro Tempo signals
+    farm_blds = sum(1 for b in snap.buildings if b.category == "farm")
+    if farm_blds >= 1 or any(k in b_low for k in ("small farm", "plantation", "herb garden", "ranch")):
+        scores["orders_tempo"] += 3.0
+        reasons["orders_tempo"].append("农牧底座稳定供应食物/原料")
+    pending_orders = sum(1 for o in snap.orders if not o.is_failed and (not o.picked or not o.can_complete))
+    if pending_orders >= 4:
+        scores["orders_tempo"] += 2.0
+
+    ranked = sorted(scores.items(), key=lambda kv: -kv[1])
+    prim_id = ranked[0][0]
+    sec_id = ranked[1][0]
+    p_meta = dict(_ARCHETYPE_META[prim_id])
+    s_meta = dict(_ARCHETYPE_META[sec_id])
+    p_meta["score"] = round(ranked[0][1], 1)
+    p_meta["reasons"] = reasons[prim_id][:2] or ["符合当前局内结构"]
+    s_meta["score"] = round(ranked[1][1], 1)
+
+    t_min, t_max = p_meta["target_pop"]
+    pop = snap.total_population
+    if pop < 14:
+        pop_guide = f"当前 {pop} 人偏少，优先扩张至 14 人触发 2 级火塘，后续瞄准 {t_min}–{t_max} 人"
+    elif pop < 20:
+        pop_guide = f"当前 {pop} 人，建议继续吸纳流民至 20+ 人（凑齐 3 级火塘/副火塘 -40 敌意，流派目标 {t_min}–{t_max} 人）"
+    elif pop < t_min:
+        pop_guide = f"当前 {pop} 人，仍可稳步扩编至本流派理想区间 {t_min}–{t_max} 人"
+    elif pop <= t_max:
+        pop_guide = f"当前 {pop} 人处于本流派黄金区间 ({t_min}–{t_max} 人)，缺特定工位再接人"
+    else:
+        pop_guide = f"当前 {pop} 人已高于建议上限 {t_max}，可严控新流民降低敌意"
+
+    return {
+        "primary": p_meta,
+        "secondary": s_meta,
+        "scores": {k: round(v, 1) for k, v in scores.items()},
+        "target_pop_min": t_min,
+        "target_pop_max": t_max,
+        "population_guidance": pop_guide,
+        "win_channels": p_meta["win_channels"],
+    }

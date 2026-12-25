@@ -7,6 +7,7 @@ import pathlib
 import sys
 import threading
 import time
+import urllib.parse
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -14,6 +15,7 @@ from typing import Any
 from ats_advisor.advisor import AdvisorEngine
 from ats_advisor.config import AdvisorConfig, detect_lan_ips, resource_root, save_user_settings
 from ats_advisor.game_db import GameDB
+from ats_advisor.icons import get_icon, has_cached_game_icons
 from ats_advisor.local_llm import ask_local_strategist
 from ats_advisor.models import AdvisorReport, BuildingInstance, SettlementSnapshot
 from ats_advisor.telemetry import TelemetryManager
@@ -86,6 +88,7 @@ class AdvisorStateHub:
                     "save_dir": str(self.config.save_dir),
                     "server_host": self.config.server_host,
                     "lan_urls": [f"http://{ip}:{self.config.server_port}" for ip in detect_lan_ips()],
+                    "has_cached_game_icons": has_cached_game_icons(),
                 },
             }
 
@@ -185,6 +188,29 @@ def create_server(hub: AdvisorStateHub) -> ThreadingHTTPServer:
                 return
             if path == "/api/report":
                 self._send_json(HTTPStatus.OK, hub.get_payload())
+                return
+            if path.startswith("/api/icon/"):
+                rel = path[len("/api/icon/"):]
+                parts = rel.split("/", 1)
+                if len(parts) == 2 and parts[0] and parts[1]:
+                    kind = urllib.parse.unquote(parts[0])
+                    raw_id = parts[1][:-4] if parts[1].endswith(".png") else parts[1]
+                    item_id = urllib.parse.unquote(raw_id)
+                    data, ctype, source = get_icon(kind, item_id, live_bridge_url=hub.config.live_bridge_url)
+                    cache_hdr = "public, max-age=86400" if source.startswith("game_") else "no-cache"
+                    try:
+                        self.send_response(HTTPStatus.OK)
+                        self.send_header("Content-Type", ctype)
+                        self.send_header("Content-Length", str(len(data)))
+                        self.send_header("X-Icon-Source", source)
+                        self.send_header("Cache-Control", cache_hdr)
+                        self.end_headers()
+                        self.wfile.write(data)
+                        self.wfile.flush()
+                    except (ConnectionError, OSError):
+                        return
+                    return
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "invalid_icon_path"})
                 return
             if path == "/api/stream":
                 self.send_response(HTTPStatus.OK)

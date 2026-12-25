@@ -13,12 +13,15 @@ from ats_advisor.lp_optimizer import available_deposit_goods, evaluate_candidate
 from ats_advisor.mechanics import (
     amber_unit_scale,
     biome_resource_profile,
+    blightrot_storm_forecast,
     compute_strategic_reserves,
+    detect_settlement_archetype,
     food_runway_seconds,
     fuel_runway_seconds,
     hostility_level_info,
     impatience_forecast,
     prestige_modifiers,
+    species_resolve_threshold,
 )
 from ats_advisor.models import DecisionRecommendation, EmbarkationState, SettlementSnapshot
 
@@ -47,15 +50,54 @@ _BUILD_COST_WEIGHTS: dict[str, float] = {
 }
 
 
+def _archetype_building_bonus(
+    bname: str,
+    btype: str,
+    recipes: list[dict[str, Any]],
+    arch: dict[str, Any],
+    matched_species_needs: bool,
+) -> tuple[float, str]:
+    aid = arch["primary"]["id"]
+    goods_str = " ".join(str(r.get("producedGood", "")) for r in recipes)
+    if aid == "trade_engine":
+        if any(k in bname for k in ("Guild House", "Market", "Forum", "Provisioner", "Supplier", "Scribe")) or "[Packs]" in goods_str:
+            return 2.8, f"契合流派【{arch['primary']['name']}】贸易/打包引擎"
+    elif aid == "tools_explorer":
+        if "[Tools]" in goods_str or "[Metal]" in goods_str or btype == "Mine" or "Explorers" in bname:
+            return 3.0, f"契合流派【{arch['primary']['name']}】工具/金属线"
+    elif aid == "hostility_rainpunk":
+        if any(k in bname for k in ("Temple", "Monastery", "Kiln", "Druid")) or "[Crafting] Coal" in goods_str or "[Crafting] Oil" in goods_str:
+            return 3.0, f"契合流派【{arch['primary']['name']}】压敌意/燃料线"
+    elif aid == "resolve_service":
+        if (btype == "Institution" or any("[Food Processed]" in str(r.get("producedGood", "")) for r in recipes)) and matched_species_needs:
+            return 2.5, f"契合流派【{arch['primary']['name']}】满意度冲刺"
+    return 0.0, ""
+
+
+def _archetype_effect_bonus(text_low: str, arch: dict[str, Any]) -> tuple[float, str]:
+    aid = arch["primary"]["id"]
+    if aid == "trade_engine" and any(k in text_low for k in ("trade", "amber", "guild", "prosper", "route", "贸易", "琥珀")):
+        return 4.0, f"高度契合【{arch['primary']['name']}】"
+    if aid == "tools_explorer" and any(k in text_low for k in ("tool", "cache", "glade", "explor", "relic", "工具", "空地", "事件")):
+        return 4.0, f"高度契合【{arch['primary']['name']}】"
+    if aid == "hostility_rainpunk" and any(k in text_low for k in ("hostility", "baptism", "burnt", "flame", "blight", "sacrifice", "敌意", "献祭", "腐化")):
+        return 4.0, f"高度契合【{arch['primary']['name']}】"
+    if aid == "resolve_service" and any(k in text_low for k in ("resolve", "reputation", "满意度", "声望")):
+        return 3.0, f"高度契合【{arch['primary']['name']}】"
+    return 0.0, ""
+
+
 def evaluate_blueprints(
     snap: SettlementSnapshot,
     db: GameDB,
     lp_base: dict[str, Any],
+    archetype: dict[str, Any] | None = None,
 ) -> DecisionRecommendation | None:
     bp = snap.blueprint_pick
     if bp is None or not bp.options:
         return None
 
+    arch = archetype or detect_settlement_archetype(snap, db, lp_base)
     mods = prestige_modifiers(snap.prestige)
     bprof = biome_resource_profile(snap.biome, db)
     shadow = lp_base.get("shadow_prices", {})
@@ -204,6 +246,16 @@ def evaluate_blueprints(
         elif btype == "Farm":
             synergy += 4.5 if snap.biome in ("Royal Woodlands", "Coral Forest") else 2.5
 
+        # 4b. Archetype alignment bonus
+        any_need_match = any(
+            any(db.get_need(nid).get("referenceGood") == rec.get("producedGood") for nid in species_needs)
+            for rec in recipes
+        ) or (btype == "Institution" and any(n in species_needs for n in (binfo.get("providedNeeds") or [])))
+        arch_b, arch_msg = _archetype_building_bonus(bname, btype, recipes, arch, any_need_match)
+        if arch_b > 0:
+            synergy += arch_b
+            reasons.append(arch_msg)
+
         # 5. P6-scaled Construction Cost & Availability Penalty
         cost = binfo.get("cost") or {}
         total_cost_w = 0.0
@@ -267,8 +319,9 @@ def _score_effect_value(
     snap: SettlementSnapshot,
     db: GameDB,
     shadow: dict[str, float],
+    archetype: dict[str, Any] | None = None,
 ) -> tuple[float, list[str], str]:
-    """Score a Cornerstone / Trader Perk using current difficulty, remaining years, and bottlenecks."""
+    """Score a Cornerstone / Trader Perk using archetype, difficulty, remaining years, and bottlenecks."""
     eff = db.get_effect(effect_id)
     years_rem = max(1.5, 7.0 - snap.year)
     text = f"{effect_id} {eff.get('en','')} {eff.get('desc_en','')} {eff.get('desc_zh','')}".lower()
@@ -303,6 +356,12 @@ def _score_effect_value(
         score += 6.5
         reasons.append("全局效率或燃料续航增益")
 
+    if archetype is not None:
+        ab, amsg = _archetype_effect_bonus(text, archetype)
+        if ab > 0:
+            score += ab
+            reasons.append(amsg)
+
     desc = eff.get("desc_zh") or eff.get("desc_en") or ""
     if not reasons:
         reasons.append(desc or "通用被动增益")
@@ -313,16 +372,18 @@ def evaluate_cornerstones(
     snap: SettlementSnapshot,
     db: GameDB,
     lp_base: dict[str, Any],
+    archetype: dict[str, Any] | None = None,
 ) -> DecisionRecommendation | None:
     cs = snap.cornerstone_pick
     if not cs.options:
         return None
 
+    arch = archetype or detect_settlement_archetype(snap, db, lp_base)
     shadow = lp_base.get("shadow_prices", {})
     scored: list[dict[str, Any]] = []
 
     for cid in cs.options:
-        score, reasons, desc = _score_effect_value(cid, snap, db, shadow)
+        score, reasons, desc = _score_effect_value(cid, snap, db, shadow, archetype=arch)
         scored.append({
             "id": cid,
             "label": db.t(cid),
@@ -424,59 +485,74 @@ def evaluate_newcomers(
     snap: SettlementSnapshot,
     db: GameDB,
     lp_base: dict[str, Any],
+    archetype: dict[str, Any] | None = None,
 ) -> DecisionRecommendation | None:
     if not snap.newcomers:
         return None
 
+    arch = archetype or detect_settlement_archetype(snap, db, lp_base)
+    t_min = int(arch["target_pop_min"])
+    t_max = int(arch["target_pop_max"])
+    pop = snap.total_population
+    food_sec = food_runway_seconds(snap, db)
     shadow = lp_base.get("shadow_prices", {})
-    labor_val = max(2.0, float(lp_base.get("labor_shadow_value", 3.0)))
+    labor_val = max(2.5, float(lp_base.get("labor_shadow_value", 3.5)))
     h_mult = max(1.0, snap.hostility.multiplier)
     scored: list[dict[str, Any]] = []
 
     for grp in snap.newcomers:
         tot_ppl = sum(grp.races.values())
-        # Labor + synergy
         synergy = 0.0
         for rname, cnt in grp.races.items():
             sp = snap.species.get(rname)
             if sp and sp.population > 0:
-                synergy += cnt * 1.4  # reinforces existing species instead of diluting needs
+                synergy += cnt * 1.6  # reinforces existing species instead of diluting needs
             else:
-                synergy += cnt * 0.6
+                synergy += cnt * 0.7
         goods_val = sum(amt * min(2.5, max(0.3, shadow.get(g, 0.4) * 0.25)) for g, amt in grp.goods.items())
-        # Permanent hostility cost (2 base * mult per villager)
-        host_cost = tot_ppl * 2.0 * h_mult * 0.45
-        # Housing & food upkeep
-        upkeep_cost = tot_ppl * (1.2 if snap.prestige >= 7 else 0.7)
-        score = round(tot_ppl * min(5.0, labor_val * 0.8) + synergy + goods_val - host_cost - upkeep_cost, 2)
+        # Hearth milestone & archetype expansion bonus so players don't stay stifled at ~16 pop
+        milestone_bonus = 0.0
+        if pop < 18:
+            milestone_bonus = tot_ppl * 3.6
+        elif pop < t_min:
+            milestone_bonus = tot_ppl * 2.4
+        elif pop < t_max:
+            milestone_bonus = tot_ppl * 0.8
+
+        host_cost = tot_ppl * 2.0 * h_mult * 0.25
+        upkeep_cost = tot_ppl * (1.0 if snap.prestige >= 7 else 0.55)
+        score = round(tot_ppl * min(5.5, labor_val * 0.9) + synergy + goods_val + milestone_bonus - host_cost - upkeep_cost, 2)
 
         race_str = " + ".join(f"{db.t(r)}×{c}" for r, c in grp.races.items())
         good_str = ", ".join(f"{db.t(g)}×{a}" for g, a in grp.goods.items())
+        grp_reasons = [
+            f"人口 +{tot_ppl} → 达 {pop + tot_ppl} 人（目标区间 {t_min}–{t_max}，20+ 人可冲 3 级火塘/副火塘 -40 敌意）",
+            f"随行物资: {good_str}（永久敌意 +{int(round(tot_ppl * 2.0 * h_mult))}）" if good_str else f"永久敌意 +{int(round(tot_ppl * 2.0 * h_mult))}",
+        ]
         scored.append({
             "id": f"caravan_{grp.index + 1}",
             "label": f"流民团 #{grp.index + 1}: {race_str}",
             "score": score,
             "population_gain": tot_ppl,
             "hostility_added": int(round(tot_ppl * 2.0 * h_mult)),
-            "reasons": [
-                f"人口 +{tot_ppl}（永久敌意 +{int(round(tot_ppl * 2.0 * h_mult))}）",
-                f"随行物资: {good_str}" if good_str else "无额外随行物资",
-            ],
+            "reasons": grp_reasons,
         })
 
     scored.sort(key=lambda x: -x["score"])
     best = scored[0]
     hold_note = ""
-    if snap.season == 2 or (snap.season == 1 and snap.time_till_next_season < 45.0):
-        hold_note = "⏳ 当前临近/处于风暴季，建议先【暂缓接收流民】，等风暴结束进入雨季再接（避免风暴敌意与粮食压力骤增）！"
-    elif snap.total_population >= 30 and best["score"] < 4.0:
-        hold_note = "⚠️ 人口已较饱和，仅在急需劳动力时接收。"
+    if snap.season == 2:
+        hold_note = "⏳ 当前处于风暴季，建议先暂缓接收流民——等风暴结束进入雨季立刻接下（避免风暴敌意陡增）！"
+    elif food_sec < 240.0 and pop > 0:
+        hold_note = f"⚠️ 当前口粮储备仅余 {int(food_sec)} 秒，建议暂缓接人、先补足食物再接流民！"
+    elif pop >= t_max and best["score"] < 4.0:
+        hold_note = f"⚠️ 当前人口 ({pop}) 已超过【{arch['primary']['name']}】建议上限 {t_max}，仅在急缺特定工位时接收。"
 
     return DecisionRecommendation(
         category="newcomers",
         title="流民接收 / Newcomers",
         best_option=best["label"],
-        action_summary=hold_note or f"推荐接收 {best['label']}（净收益分 {best['score']}）",
+        action_summary=hold_note or f"推荐接收 {best['label']}（向 {t_min}–{t_max} 目标扩编，净收益分 {best['score']}）",
         options=scored,
     )
 
@@ -489,12 +565,223 @@ def _parse_trader_effect(eff: Any) -> tuple[str, float]:
     return str(eff or ""), 15.0
 
 
+_EVENT_COMMON_SOLVERS = {
+    "[Crafting] Oil",
+    "[Crafting] Coal",
+    "[Crafting] Sea Marrow",
+    "[Mat Raw] Stone",
+    "[Mat Raw] Resin",
+    "[Needs] Incense",
+    "[Needs] Scrolls",
+    "[Needs] Training Gear",
+    "[Tools] Simple Tools",
+}
+
+
+def _evaluate_trader_buys(
+    snap: SettlementSnapshot,
+    db: GameDB,
+    shadow: dict[str, float],
+    arch: dict[str, Any],
+    amber: int,
+    a_scale: float,
+) -> tuple[list[dict[str, Any]], list[tuple[float, float, float, str]]]:
+    """Evaluate all 6 Trader BUY categories: Perks, Tools, Resolve Push, Orders/Events/Build, Workshop Inputs, Rescue."""
+    buy_items: list[dict[str, Any]] = []
+    buy_targets: list[tuple[float, float, float, str]] = []  # (roi, target_cost_amber, buy_val, label)
+
+    aid = arch["primary"]["id"]
+    rep_left = max(0.5, float(snap.reputation_to_win) - snap.reputation)
+    food_sec = food_runway_seconds(snap, db)
+    fuel_sec = fuel_runway_seconds(snap, db)
+    blight_fc = blightrot_storm_forecast(snap)
+    unresolved_relics = sum(1 for rel in snap.active_relics if not rel.investigation_finished)
+
+    avail_service_needs: set[str] = set()
+    workshop_inputs: dict[str, list[str]] = {}
+    for b in snap.buildings:
+        binfo = db.get_building(b.model)
+        if b.category == "institution":
+            avail_service_needs.update(binfo.get("providedNeeds") or [])
+        elif b.category in ("workshop", "mine", "farm"):
+            for rec in binfo.get("recipes") or []:
+                if int(rec.get("grade", 0)) >= 2:
+                    for slot in rec.get("ingredients") or []:
+                        for alt in slot:
+                            gn = str(alt.get("good", ""))
+                            if gn:
+                                workshop_inputs.setdefault(gn, [])
+                                blbl = db.t(b.model).split(" (")[0]
+                                if blbl not in workshop_inputs[gn]:
+                                    workshop_inputs[gn].append(blbl)
+
+    order_needs: set[str] = set()
+    for o in snap.orders:
+        if o.picked and not o.is_failed and not o.can_complete:
+            om = o.model.lower()
+            for gid, gm in db.all_goods().items():
+                en = gm.get("en", "").lower()
+                if en and len(en) > 3 and en in om:
+                    order_needs.add(gid)
+
+    good_species_fit: dict[str, tuple[int, list[str], float]] = {}
+    for rname, sp in snap.species.items():
+        if sp.population <= 0:
+            continue
+        thr = species_resolve_threshold(rname, sp.reputation_gained, snap.prestige, db)
+        for nid in db.get_race(rname).get("needs") or []:
+            ninfo = db.get_need(nid)
+            ref = ninfo.get("referenceGood")
+            if not ref:
+                continue
+            if ninfo.get("requiresInstitution") and nid not in avail_service_needs:
+                continue
+            bonus = float(ninfo.get("resolveBonus", 4.0))
+            pop_sum, push_list, _ = good_species_fit.get(ref, (0, [], bonus))
+            if sp.target_resolve < thr <= sp.target_resolve + bonus:
+                push_list.append(db.t(rname).split(" (")[0])
+            good_species_fit[ref] = (pop_sum + sp.population, push_list, bonus)
+
+    for eff_raw in snap.trader.offered_effects:
+        eid, price = _parse_trader_effect(eff_raw)
+        if not eid:
+            continue
+        eff_score, eff_reasons, _ = _score_effect_value(eid, snap, db, shadow, archetype=arch)
+        if eff_score >= 9.0:
+            roi = (eff_score - 4.0) / max(4.0, price)
+            lbl = f"[买入特性] {db.t(eid)} (约 {price:.0f} 琥珀)"
+            buy_targets.append((roi, price, eff_score * 0.9, db.t(eid)))
+            buy_items.append({
+                "id": f"buy_perk:{eid}",
+                "kind": "trader_buy",
+                "label": lbl,
+                "score": round(roi * 8.0 + eff_score * 0.35, 2),
+                "ready": amber >= price,
+                "reasons": eff_reasons[:2],
+            })
+
+    for gname, amt in snap.trader.goods.items():
+        if amt <= 0 or gname == "[Valuable] Amber":
+            continue
+        gm = db.get_good(gname)
+        gcat = str(gm.get("category", ""))
+        buy_px = max(0.2, float(gm.get("tradingBuyValue", 1.0)) / a_scale)
+        stock = snap.goods.get(gname, 0)
+        sp_val = float(shadow.get(gname, 0.0))
+
+        best_val = 0.0
+        tag = "[买入]"
+        rec_qty = min(amt, 6)
+        reasons: list[str] = []
+
+        if gname in ("[Tools] Simple Tools", "[Tools] Infused Tools"):
+            rec_qty = min(amt, 8)
+            tools_val = 14.0 + (4.5 if aid == "tools_explorer" else 0.0) + (3.0 if (rep_left <= 6.0 or unresolved_relics > 0) else 0.0)
+            if tools_val > best_val:
+                best_val = tools_val
+                tag = "[买入工具]"
+                reasons = [f"开箱/事件直接拿声望神器（建议购入 {rec_qty} 个，约 {rec_qty * buy_px:.1f} 琥珀）"]
+
+        if gname in good_species_fit:
+            mpop, push_races, nbonus = good_species_fit[gname]
+            is_need_or_cf = gcat in ("Needs", "FoodProcessed") or gname.startswith(("[Needs]", "[Food Processed]"))
+            if is_need_or_cf and mpop > 0:
+                if push_races and stock < mpop * 2:
+                    rec_qty = min(amt, max(8, mpop * 2 - stock))
+                    val = 15.0 + nbonus * 1.2 + (2.5 if aid == "resolve_service" else 0.0)
+                    if val > best_val:
+                        best_val = val
+                        tag = "[买入冲声望]"
+                        reasons = [f"🔥 买入后可助力 {'、'.join(push_races)} 突破声望阈值！（购 {rec_qty} 约 {rec_qty * buy_px:.1f} 琥珀）"]
+                elif stock < mpop and (aid in ("trade_engine", "resolve_service") or amber >= 12):
+                    rec_qty = min(amt, max(6, mpop))
+                    val = 7.5 + nbonus * 0.6
+                    if val > best_val:
+                        best_val = val
+                        tag = "[买入补满意度]"
+                        reasons = [f"匹配 {mpop} 名居民需求（当前库存储备偏少：{stock}）"]
+
+        if gname in order_needs and stock < 15:
+            rec_qty = min(amt, max(6, 15 - stock))
+            val = 12.5
+            if val > best_val:
+                best_val = val
+                tag = "[买入交指令]"
+                reasons = [f"加速完成进行中女王指令拿 +1 声望（补 {rec_qty} 个约 {rec_qty * buy_px:.1f} 琥珀）"]
+
+        if unresolved_relics > 0 and gname in _EVENT_COMMON_SOLVERS and stock < 12:
+            rec_qty = min(amt, 8)
+            val = 11.0
+            if val > best_val:
+                best_val = val
+                tag = "[买入解事件]"
+                reasons = [f"当前有 {unresolved_relics} 个未解决空地事件，常备关键解决物资"]
+
+        if ((gname == "[Mat Processed] Parts" and stock < 8)
+                or (gname == "[Mat Processed] Wildfire Essence" and stock < 2)
+                or (gname in ("[Mat Processed] Planks", "[Mat Processed] Bricks", "[Mat Processed] Fabric") and stock < 10)):
+            rec_qty = min(amt, 4 if "Parts" in gname or "Wildfire" in gname else 8)
+            val = 9.5 + (2.0 if snap.prestige >= 6 else 0.0)
+            if val > best_val:
+                best_val = val
+                tag = "[买入补基建]"
+                reasons = [f"关键基建建材/核心件偏紧（当前仅 {stock}），直接补料提速建造"]
+
+        if gname in workshop_inputs and stock < 12 and buy_px <= 1.5:
+            rec_qty = min(amt, 10)
+            val = 8.5 + (1.5 if aid in ("trade_engine", "resolve_service") else 0.0)
+            if val > best_val:
+                best_val = val
+                tag = "[买入原料]"
+                reasons = [f"单价低 ({buy_px:.1f} 琥珀)，直接喂给已建高星工坊: {', '.join(workshop_inputs[gname][:2])}"]
+
+        emerg_food = food_sec < 420.0 and bool(gm.get("eatable"))
+        emerg_fuel = fuel_sec < 420.0 and bool(gm.get("canBeBurned"))
+        emerg_blight = blight_fc.get("purging_fire_needed", 0) > 0 and gname in ("[Crafting] Coal", "[Mat Raw] Wood")
+        if emerg_food or emerg_fuel or emerg_blight:
+            rec_qty = min(amt, 12)
+            val = 16.0
+            if val > best_val:
+                best_val = val
+                tag = "[买入应急]"
+                reasons = [
+                    "🚨 食物续航告急，紧急买粮防饥饿" if emerg_food
+                    else ("🚨 燃料续航告急，防风暴灭灶" if emerg_fuel else "🚨 疫腐囊肿告急，急补燃料烧净化之火")
+                ]
+        elif sp_val >= 0.08:
+            val = 6.0 + min(8.0, sp_val * 25.0)
+            if val > best_val:
+                best_val = val
+                tag = "[买入瓶颈]"
+                reasons = [f"LP 影子价较高 ({sp_val:.2f})，买入可直接打通当前供应链瓶颈"]
+
+        if best_val <= 0.0:
+            continue
+
+        total_cost = round(rec_qty * buy_px, 1)
+        roi = best_val / max(1.0, buy_px * 3.0)
+        score = round(roi * 6.0 + best_val * 0.45, 2)
+        buy_targets.append((roi, total_cost, best_val, f"{tag} {db.t(gname)}"))
+        buy_items.append({
+            "id": f"buy:{gname}",
+            "kind": "trader_buy",
+            "label": f"{tag} {db.t(gname)} ×{rec_qty} (单价 {buy_px:.1f} / 共 {total_cost:.1f} 琥珀, 商队库存 {amt})",
+            "score": score,
+            "ready": amber >= buy_px,
+            "reasons": reasons[:2],
+        })
+
+    return buy_items, buy_targets
+
+
 def evaluate_trade(
     snap: SettlementSnapshot,
     db: GameDB,
     lp_base: dict[str, Any],
+    archetype: dict[str, Any] | None = None,
 ) -> DecisionRecommendation | None:
-    """Difficulty-, Biome-, Reserve-aware Trade & 2-Ply Visiting Trader evaluator."""
+    """Difficulty-, Biome-, Archetype-, Reserve-aware Trade & 2-Ply Visiting Trader evaluator."""
+    arch = archetype or detect_settlement_archetype(snap, db, lp_base)
     shadow = lp_base.get("shadow_prices", {})
     tmult = prestige_modifiers(snap.prestige)["trade_value_mult"]
     a_scale = amber_unit_scale(db)
@@ -548,55 +835,10 @@ def evaluate_trade(
             "reasons": reasons,
         })
 
-    # 2. Visiting Trader — Ply 2: Evaluate high-ROI Buy Targets (Goods + Perks)
-    buy_targets: list[tuple[float, float, float, str]] = []  # (roi, cost_amber, buy_val, label)
+    # 2. Visiting Trader — Ply 2: Evaluate all 6 BUY categories + compute combo targets
     if snap.trader.present:
-        food_sec = food_runway_seconds(snap, db)
-        fuel_sec = fuel_runway_seconds(snap, db)
-
-        for eff_raw in snap.trader.offered_effects:
-            eid, price = _parse_trader_effect(eff_raw)
-            if not eid:
-                continue
-            eff_score, eff_reasons, _ = _score_effect_value(eid, snap, db, shadow)
-            if eff_score >= 10.0:
-                roi = (eff_score - 5.0) / max(4.0, price)
-                lbl = f"[买入特性] {db.t(eid)} (约 {price:.0f} 琥珀)"
-                buy_targets.append((roi, price, eff_score * 0.9, db.t(eid)))
-                items.append({
-                    "id": f"buy_perk:{eid}",
-                    "kind": "trader_buy",
-                    "label": lbl,
-                    "score": round(roi * 8.0 + eff_score * 0.35, 2),
-                    "ready": amber >= price,
-                    "reasons": eff_reasons[:2],
-                })
-
-        for gname, amt in snap.trader.goods.items():
-            if amt <= 0 or gname == "[Valuable] Amber":
-                continue
-            gm = db.get_good(gname)
-            buy_px = max(0.2, float(gm.get("tradingBuyValue", 1.0)) / a_scale)
-            sp_val = shadow.get(gname, 0.0)
-            is_tools = gname == "[Tools] Simple Tools"
-            emerg_food = food_sec < 360.0 and bool(gm.get("eatable"))
-            emerg_fuel = fuel_sec < 360.0 and bool(gm.get("canBeBurned"))
-            if sp_val > 2.0 or is_tools or emerg_food or emerg_fuel:
-                buy_val = (14.0 if is_tools else 0.0) + sp_val * 0.4 + (8.0 if (emerg_food or emerg_fuel) else 0.0)
-                roi = buy_val / max(1.0, buy_px * 3.0)
-                buy_targets.append((roi, buy_px * (4.0 if is_tools else 6.0), buy_val, db.t(gname)))
-                reason = (
-                    "紧急续航补给：库存储备不足 6 分钟" if (emerg_food or emerg_fuel)
-                    else ("高性价比工具（开箱拿声望神器）" if is_tools else f"LP 影子价极高 ({sp_val:.1f})，买来直接解瓶颈")
-                )
-                items.append({
-                    "id": f"buy:{gname}",
-                    "kind": "trader_buy",
-                    "label": f"[买入] {db.t(gname)} (单价 {buy_px:.1f} 琥珀, 商队库存 {amt})",
-                    "score": round(roi * 6.0, 2),
-                    "ready": amber >= buy_px,
-                    "reasons": [reason],
-                })
+        buy_items, buy_targets = _evaluate_trader_buys(snap, db, shadow, arch, amber, a_scale)
+        items.extend(buy_items)
 
         # Determine Amber Marginal Utility from immediate tactical sinks (unaffordable high-ROI buys + P19 tax)
         p19_tax_gap = max(0, (6 if snap.prestige >= 19 else 0) - amber)
@@ -709,12 +951,23 @@ def evaluate_trade(
         return None
     items.sort(key=lambda x: (-int(x.get("ready", False)), -x["score"]))
     best = items[0]
+    if snap.trader.present:
+        buys_sorted = sorted((i for i in items if i["kind"] == "trader_buy"), key=lambda x: -x["score"])
+        sells_sorted = sorted((i for i in items if i["kind"] in ("trader_combo", "trader_sell", "hold_assets")), key=lambda x: -x["score"])
+        parts_sum = []
+        if buys_sorted:
+            parts_sum.append("推荐买入: " + buys_sorted[0]["label"])
+        if sells_sorted:
+            parts_sum.append("出售决策: " + sells_sorted[0]["label"])
+        action_summary = f"商人 {db.t(snap.trader.trader)} 在村中 | " + ("；".join(parts_sum) if parts_sum else best["label"])
+    else:
+        action_summary = best["label"]
     return DecisionRecommendation(
         category="trade",
         title="商路与商人套利 / Trade & Trader Arbitrage",
         best_option=best["label"],
-        action_summary=f"商人 {db.t(snap.trader.trader)} 在村中：" + best["label"] if snap.trader.present else best["label"],
-        options=items[:10],
+        action_summary=action_summary,
+        options=items[:12],
     )
 
 

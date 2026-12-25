@@ -5,6 +5,7 @@ from typing import Any
 
 from ats_advisor.game_db import GameDB
 from ats_advisor.mechanics import (
+    food_runway_seconds,
     hostility_level_info,
     project_species_resolve,
     species_resolve_threshold,
@@ -13,7 +14,11 @@ from ats_advisor.mechanics import (
 from ats_advisor.models import SettlementSnapshot
 
 
-def solve_storm_and_micro(snap: SettlementSnapshot, db: GameDB) -> dict[str, Any]:
+def solve_storm_and_micro(
+    snap: SettlementSnapshot,
+    db: GameDB,
+    lp_base: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     h_info = hostility_level_info(snap)
     cur_lvl = h_info["level"]
     wc_assigned = h_info["woodcutters_assigned"]
@@ -142,6 +147,24 @@ def solve_storm_and_micro(snap: SettlementSnapshot, db: GameDB) -> dict[str, Any
     for inst in built_insts:
         avail_service_needs.update(db.get_building(inst).get("providedNeeds") or [])
 
+    produced_goods: set[str] = {
+        str(a.get("output_good", ""))
+        for a in (lp_base or {}).get("assignments", [])
+        if not a.get("is_candidate") and float(a.get("recommended_workers", 0.0)) > 0.0
+    }
+    if not produced_goods:
+        for b in snap.buildings:
+            if b.category in ("workshop", "farm", "camp", "gatherer", "fishing"):
+                for rec in db.get_building(b.model).get("recipes") or []:
+                    if b.assigned_workers > 0 or not b.active_recipes or any(
+                        str(rec.get("producedGood", "")).split("]")[-1].strip().lower() in ar.lower()
+                        for ar in b.active_recipes
+                    ):
+                        og = rec.get("producedGood", "")
+                        if og:
+                            produced_goods.add(og)
+    food_sec = food_runway_seconds(snap, db)
+
     for rname, sp in snap.species.items():
         if sp.population <= 0:
             continue
@@ -161,17 +184,30 @@ def solve_storm_and_micro(snap: SettlementSnapshot, db: GameDB) -> dict[str, Any
             stock = snap.goods.get(ref_good, 0)
             bonus = float(ninfo.get("resolveBonus", 4))
             currently_allowed = permits.get(ref_good, True)
+            gm = db.get_good(ref_good)
+            is_complex_food = str(gm.get("category", "")) == "FoodProcessed" or ref_good.startswith("[Food Processed]")
+            is_produced = ref_good in produced_goods
 
-            # Check wasteful consumption: burning valuable processed food/luxury when safe & nowhere near threshold!
-            if currently_allowed and stock > 0:
-                if sp.target_resolve > 6.0 and sp.target_resolve < thr - 6.0:
+            if is_complex_food and is_produced:
+                # Never recommend starving villagers of actively produced complex food (multiplies calories + boosts resolve!)
+                if not currently_allowed:
+                    consumption_advice.append({
+                        "species": rname,
+                        "species_label": db.t(rname),
+                        "good": ref_good,
+                        "good_label": db.t(ref_good),
+                        "action": "ENABLE",
+                        "reason": f"✅ 已稳定量产 {db.t(ref_good)}，建议保持对 {db.t(rname)} 开启消费（既省生食又能稳住满意度）！",
+                    })
+            elif currently_allowed and stock > 0 and sp.target_resolve > 8.0 and sp.target_resolve < thr - 6.0:
+                if not is_produced and (not is_complex_food and stock < 25 or (is_complex_food and stock < 15 and food_sec > 600.0)):
                     consumption_advice.append({
                         "species": rname,
                         "species_label": db.t(rname),
                         "good": ref_good,
                         "good_label": db.t(ref_good),
                         "action": "LOCK",
-                        "reason": f"{db.t(rname)} 当前满意度 {sp.target_resolve:.0f} 距阈值 {thr:.0f} 较远且无离村风险，建议先锁定 {db.t(ref_good)} 囤货攒一波冲刺！",
+                        "reason": f"{db.t(rname)} 暂无量产且满意度 {sp.target_resolve:.0f} 距阈值 {thr:.0f} 较远，可暂锁稀缺 {db.t(ref_good)} 留待冲刺。",
                     })
             if stock >= max(6, sp.population):
                 if not currently_allowed:

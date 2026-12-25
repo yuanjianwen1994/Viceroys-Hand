@@ -29,7 +29,7 @@ flowchart LR
 - **游戏主循环采样**：`Entrypoint.Start()` 挂载 `SceneManager.sceneLoaded`，创建隐藏常驻物体 `BridgeBehaviour`，每 **0.5 秒**在 `Update()` 中读取 `MainController.Instance` 与 `GameController.Instance.GameServices`：
   - 局内状态：群落/难度/P1–P20 威望、季节与倒计时、声望/焦躁/敌意与各来源分解、物种人数/空闲/当前与目标满意度/偏袒、建筑工位与激活配方、仓库存货、消费/燃料权限、订单、疫腐囊肿与净化之火。
   - **公平防剧透（Fair Play）**：空地扫描严格判断 `gl.wasDiscovered`，仅输出玩家视野内已探索的空地、资源点、矿脉与事件；未开雾空地绝不透视。
-- **本地只读 HTTP 输出**：监听 `127.0.0.1:27182`，仅提供三个只读 GET 接口：`/api/health`、`/api/state`、`/api/db`（将游戏运行时的真实 567+ 建筑、75+ 物品及本地化词典回传 Python 端缓存至 `game_db_live.json`）。
+- **本地只读 HTTP 输出**：监听 `127.0.0.1:27182`，仅提供只读 GET 接口：`/api/health`、`/api/state`、`/api/db`（将游戏运行时的真实 567+ 建筑、75+ 物品及本地化词典回传 Python 端缓存至 `game_db_live.json`），以及 `/api/icon`（当游戏运行时按需只读裁切玩家本机图集中的物种头像、货物、建筑、群落、基石与商人图标，仅缓存在用户本机 `%LOCALAPPDATA%\ViceroysHand\icons\` 下且绝不打包分发）。
 
 ### 1.2 四态遥测状态机（TelemetryManager）
 
@@ -157,6 +157,10 @@ J(k, r_{\text{fav}}) = -1000 \cdot N_{\text{leaving}} + 5 \cdot \min(\mathrm{Res
 - **难度 × 生态群落 × 多季保留线与两步前瞻贸易（`v1.2.0`）**：
   - `compute_strategic_reserves` + `biome_resource_profile` 结合威望等级（P0–P20）、群落砍树副产物与稀缺资源、P2 风暴/P6 建材/P7 食量/P8 燃料修正，自动锁定不可再生核心资产（`Parts` / `Tools` / `Wildfire Essence`）与覆盖至下一次完整风暴结束的口粮燃料保留线；
   - `evaluate_trade` 采用象棋式两步前瞻评估，在 P10–P20（商人收购价 `0.5x` 减半）下默认禁止贱卖普通物资，优先推荐免减半的商路与城镇好感复利；仅当出售超额盈余或贸易包能够立刻促成高净收益买单（如强力特性、工具或 P19 开地税）时，才生成「买卖连招」。
+- **多流派胜利路径引擎与人口里程碑规划（`v1.3.0`）**：
+  - `detect_settlement_archetype` 自动识别当前战局最契合的五大主流赢法（贸易与琥珀引擎、工具开箱与事件流、满意度冲刺流、高压敌意与雨朋克牺牲流、快速指令节奏流），推荐健康扩编目标人口区间（如 22–38 人）并提示 2 级（14 人）/ 3 级（20 人）火塘降敌意门槛，同时在流民评价与复合食物消费控制中避免机械缩人或误锁已稳定量产的复合食物；
+  - `evaluate_trade` 除两步前瞻出售/商路外，新增 **六大类商人买入推荐**（高 ROI 特性、工具、可助物种突破阈值的复合食物/奢侈品、当前指令/空地事件/基建缺口物资、低价优质工坊原料与紧急救灾补给）；
+  - **「暴风暖炉总督案台」视觉重构（Web 与 Qt 6 桌面版）**：随雨季/晴季/风暴切换动态氛围、含声望阈值刻度的种族满意度条、商队买卖标签与自动同步本地缓存的原版游戏图标。
 - **其他场景**：流民暴风雪前暂缓接收提示、空地开荒最佳雨季/晴季窗口与 P19 琥珀税检查。
 
 ---
@@ -166,7 +170,7 @@ J(k, r_{\text{fav}}) = -1000 \cdot N_{\text{leaving}} + 5 \cdot \min(\mathrm{Res
 普通玩家**无需安装 Python，也无需配置任何大模型 / API**：直接前往 GitHub **Releases** 下载最新版本即可获得 100% 完整实时决策功能：
 
 1. **下载运行**：
-   - 下载单文件可执行程序 `Viceroys-Hand-v1.2.0-win64.exe`（或下载 `.zip` 解压得到中文命名的 `风暴之城-总督之手.exe`），双击启动。
+   - 下载单文件可执行程序 `Viceroys-Hand-v1.3.0-win64.exe`（或下载 `.zip` 解压得到中文命名的 `风暴之城-总督之手.exe`），双击启动。
 2. **安装只读实时插件**：
    - 程序会自动从 Steam 注册表与 `libraryfolders.vdf` 定位《风暴之城》安装目录（若为自定义路径可点击「**选择游戏目录**」）。
    - 在**未启动游戏时**点击「**一键安装实时插件**」，之后正常启动游戏；进入定居点后状态灯会变为绿色的 **`LIVE 500ms 实时直连`**。
@@ -189,13 +193,14 @@ J(k, r_{\text{fav}}) = -1000 \cdot N_{\text{leaving}} + 5 \cdot \min(\mathrm{Res
 │   ├── storm_solver.py     # 风暴撤木工/偏袒/献祭/冲声望组合求解器
 │   ├── evaluators.py       # 蓝图/基石/指令/流民/商路/空地/MILP背包评估
 │   ├── advisor.py          # 统一汇总引擎与优先级预警生成
+│   ├── icons.py            # 本机图标缓存、游戏桥接抓取与暗黑奇幻矢量徽章兜底
 │   ├── qt_app.py           # PySide6 (Qt 6) 桌面界面与精简悬浮模式
 │   ├── server.py           # QuietThreadingHTTPServer (0.0.0.0:8765) + SSE
 │   └── web/index.html      # 局域网副屏响应式网页端
 ├── bridge/                 # C# UnityDoorstop 只读桥接插件及构建脚本
 ├── data/                   # 已提取的 v1.11.5R 静态数据库与双语词表
 ├── scripts/                # 数据提取脚本、图标生成与 PyInstaller 打包脚本
-├── tests/                  # Pytest 单元与端到端回归测试（29 项）
+├── tests/                  # Pytest 单元与端到端回归测试（37 项）
 ├── run_advisor.py          # 统一入口（支持 --mode qt / web / hud / cli）
 └── viceroys_hand.spec      # PyInstaller 单文件打包配置
 ```

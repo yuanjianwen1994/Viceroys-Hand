@@ -17,6 +17,7 @@ from ats_advisor.game_db import GameDB
 from ats_advisor.lp_optimizer import solve_settlement_lp
 from ats_advisor.mechanics import (
     blightrot_storm_forecast,
+    detect_settlement_archetype,
     food_runway_seconds,
     fuel_runway_seconds,
     hostility_level_info,
@@ -67,17 +68,20 @@ class AdvisorEngine:
         # 2. HiGHS LP Supply-Chain & Workforce Optimization
         lp_base = solve_settlement_lp(snap, self.db)
 
+        # 2b. Archetype & Multi-Channel Win Path Detection
+        archetype = detect_settlement_archetype(snap, self.db, lp_base)
+
         # 3. Storm Survival & Micro Solver
-        micro_plan = solve_storm_and_micro(snap, self.db)
+        micro_plan = solve_storm_and_micro(snap, self.db, lp_base)
 
         # 4. Strategic Evaluators
         decisions = []
         for rec in (
-            evaluate_blueprints(snap, self.db, lp_base),
-            evaluate_cornerstones(snap, self.db, lp_base),
+            evaluate_blueprints(snap, self.db, lp_base, archetype=archetype),
+            evaluate_cornerstones(snap, self.db, lp_base, archetype=archetype),
             evaluate_orders(snap, self.db, lp_base),
-            evaluate_newcomers(snap, self.db, lp_base),
-            evaluate_trade(snap, self.db, lp_base),
+            evaluate_newcomers(snap, self.db, lp_base, archetype=archetype),
+            evaluate_trade(snap, self.db, lp_base, archetype=archetype),
             evaluate_glades_and_relics(snap, self.db),
         ):
             if rec is not None:
@@ -191,13 +195,13 @@ class AdvisorEngine:
             ))
 
         idle_total = sum(sp.idle for sp in snap.species.values())
-        if idle_total > 0:
+        if idle_total >= 3 or (snap.year == 1 and idle_total >= 2):
             alerts.append(AlertItem(
                 severity="OPTIMIZE",
                 code="IDLE_WORKERS",
                 title=f"发现 {idle_total} 名空闲居民",
-                detail="空闲居民白白贡献敌意却无产出。",
-                action="按下方 LP 最优派工表指派至高收益建筑或开荒伐木。",
+                detail="可将空闲人力投入营地、工坊、开危险空地解事件或造副火塘。",
+                action="按下方 LP 最优派工表指派至高收益建筑或扩建产线。",
             ))
 
         # 6. Species dashboard breakdown
@@ -227,27 +231,45 @@ class AdvisorEngine:
                 "is_leaving": sp.is_leaving,
             })
 
-        # 7. Win Path Roadmap
+        # 7. Win Path Roadmap (4-Channel: Orders + Events/Caches + Resolve + Trade/Tools + Population Target)
         rep_rem = max(0.0, float(snap.reputation_to_win) - snap.reputation)
         orders_picked_pending = sum(1 for o in snap.orders if o.picked and not o.is_failed)
-        tools_stock = snap.goods.get("[Tools] Simple Tools", 0)
-        cache_rep_est = min(3.0, tools_stock // 6 * 0.75)
+        unpicked_orders = sum(1 for o in snap.orders if not o.picked and not o.is_failed)
+        orders_potential = orders_picked_pending + min(4, unpicked_orders)
+        tools_stock = snap.goods.get("[Tools] Simple Tools", 0) + snap.goods.get("[Tools] Infused Tools", 0)
+        unresolved_relics = sum(1 for r in snap.active_relics if not r.investigation_finished)
+        cache_rep_est = min(4.0, (tools_stock // 6) * 0.75 + unresolved_relics * 0.75)
+        arch_name = archetype["primary"]["name"]
+        if snap.has_won or rep_rem <= 0.01:
+            rm_summary = "已达成胜利条件！"
+        else:
+            rm_summary = (
+                f"🧭 推荐流派【{arch_name}】（{archetype['population_guidance']}） | "
+                f"还需 {rep_rem:.1f} 点声望：指令潜在 ~{orders_potential} 点、工具开箱/空地事件约 ~{cache_rep_est:.1f} 点，"
+                f"主攻途径：{'；'.join(archetype['win_channels'][:2])}"
+            )
         win_roadmap = {
             "reputation_current": round(snap.reputation, 2),
             "reputation_to_win": snap.reputation_to_win,
             "reputation_remaining": round(rep_rem, 2),
             "current_total_rpm": round(total_rpm, 3),
-            "potential_order_rep": orders_picked_pending,
+            "potential_order_rep": orders_potential,
             "potential_cache_rep_from_tools": round(cache_rep_est, 2),
             "recommended_resolve_targets": [p["species_label"] for p in pushes[:2]],
-            "summary": (
-                "已达成胜利条件！" if snap.has_won or rep_rem <= 0.01
-                else f"还需 {rep_rem:.1f} 点声望：进行中指令可提供约 {orders_picked_pending} 点，工具开箱约 {cache_rep_est:.1f} 点，其余主要依靠 {', '.join(s['label'] for s in species_summary[:2])} 满意度冲刺。"
-            ),
+            "archetype": archetype,
+            "reputation_channels": {
+                "orders_pending": orders_potential,
+                "events_and_caches": round(cache_rep_est, 2),
+                "resolve_rpm": round(total_rpm, 3),
+                "amber": snap.goods.get("[Valuable] Amber", 0),
+            },
+            "summary": rm_summary,
         }
 
         summary = {
             "biome": self.db.t(snap.biome),
+            "biome_id": snap.biome,
+            "trader_id": snap.trader.trader if snap.trader.present else "",
             "difficulty": self.db.t(snap.difficulty),
             "prestige": snap.prestige,
             "year": snap.year,

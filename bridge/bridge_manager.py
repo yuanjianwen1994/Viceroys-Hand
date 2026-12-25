@@ -20,7 +20,7 @@ BRIDGE_DIR = _bridge_dir()
 DOORSTOP_WINHTTP = BRIDGE_DIR / "vendor" / "doorstop_4.6.0" / "x64" / "winhttp.dll"
 BRIDGE_DLL = BRIDGE_DIR / "AtsLiveBridge.dll"
 MANIFEST_NAME = ".ats_advisor_manifest.json"
-EXPECTED_BRIDGE_VERSION = "1.1.1"
+EXPECTED_BRIDGE_VERSION = "1.2.0"
 
 
 def is_game_running() -> bool:

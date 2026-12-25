@@ -24,6 +24,7 @@ $Refs = @(
     "UniRx.dll",
     "UniTask.dll",
     "UnityEngine.CoreModule.dll",
+    "UnityEngine.ImageConversionModule.dll",
     "UnityEngine.PhysicsModule.dll",
     "UnityEngine.dll"
 ) | ForEach-Object {
