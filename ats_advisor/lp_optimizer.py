@@ -36,12 +36,12 @@ DEPOSIT_TO_GOODS: list[tuple[str, list[str]]] = [
     ("stone", ["[Mat Raw] Stone"]),
     ("clay", ["[Mat Raw] Clay"]),
     ("marrow", ["[Crafting] Sea Marrow"]),
-    ("fiber", ["[Mat Raw] Plant Fiber"]),
-    ("flax", ["[Mat Raw] Plant Fiber"]),
+    ("fiber", ["[Mat Raw] Plant Fiber", "[Mat Raw] Plant Fibre"]),
+    ("flax", ["[Mat Raw] Plant Fiber", "[Mat Raw] Plant Fibre"]),
     ("reed", ["[Mat Raw] Reeds"]),
     ("copper", ["[Metal] Copper Ore"]),
     ("coal", ["[Crafting] Coal"]),
-    ("salt", ["[Mat Raw] Salt"]),
+    ("salt", ["[Crafting] Salt", "[Mat Raw] Salt"]),
 ]
 
 
@@ -58,9 +58,13 @@ def available_deposit_goods(snap: SettlementSnapshot, db: GameDB) -> set[str]:
                 if kw in low:
                     avail.update(goods)
     avail.update(_resolve_deposit_names_to_goods(raw_items, db))
-    # Also assume fertile soil exists if a farm is built
-    if any(b.category == "farm" for b in snap.buildings):
-        avail.update(["[Food Raw] Grain", "[Food Raw] Vegetables", "[Food Raw] Herbs", "[Food Raw] Roots", "[Food Raw] Berries", "[Mat Raw] Plant Fiber"])
+    # Also assume fertile soil exists if a farm is built (and biome allows soil)
+    if not bprof["no_fertile_soil"] and any(b.category == "farm" for b in snap.buildings):
+        avail.update([
+            "[Food Raw] Grain", "[Food Raw] Vegetables", "[Food Raw] Herbs",
+            "[Food Raw] Roots", "[Food Raw] Berries",
+            "[Mat Raw] Plant Fiber", "[Mat Raw] Plant Fibre",
+        ])
     # Any built Mine implies its active ore/coal/salt vein is accessible
     for b in snap.buildings:
         if b.category == "mine":
@@ -72,6 +76,7 @@ def available_deposit_goods(snap: SettlementSnapshot, db: GameDB) -> set[str]:
                 if "copper" in low:
                     avail.add("[Metal] Copper Ore")
                 if "salt" in low:
+                    avail.add("[Crafting] Salt")
                     avail.add("[Mat Raw] Salt")
     return avail
 
@@ -132,12 +137,16 @@ def solve_settlement_lp(
     and economic shadow prices. Always feasible via emergency slack variables.
     """
     mods = prestige_modifiers(snap.prestige)
+    bprof = biome_resource_profile(snap.biome, db, live_biome_resources=snap.biome_resources)
     total_pop = snap.total_population
     hearths = [b for b in snap.buildings if b.category == "hearth"]
     num_hearths = max(1, len(hearths))
     firekeepers = min(total_pop, num_hearths)
-    scouts = sum(b.assigned_workers for b in snap.buildings if b.category == "relic")
-    available_workers = max(0, total_pop - firekeepers - scouts)
+    scouts = sum(r.assigned_workers for r in snap.active_relics if not r.investigation_finished)
+    if scouts == 0:
+        scouts = sum(b.assigned_workers for b in snap.buildings if b.category == "relic")
+    other_staffed = sum(b.assigned_workers for b in snap.buildings if b.category in ("institution", "shrine", "port"))
+    available_workers = max(0, total_pop - firekeepers - scouts - other_staffed)
 
     all_buildings: list[tuple[BuildingInstance, bool]] = [(b, False) for b in snap.buildings]
     for idx, cb in enumerate(candidate_buildings or []):
@@ -147,8 +156,8 @@ def solve_settlement_lp(
         cat_map = {
             "Workshop": "workshop", "Camp": "camp", "GathererHut": "gatherer",
             "FishingHut": "fishing", "Farm": "farm", "Mine": "mine",
-            "RainCatcher": "rain_catcher", "BlightPost": "blight_post",
-            "Institution": "institution",
+            "RainCatcher": "rain_catcher", "Extractor": "extractor",
+            "BlightPost": "blight_post", "Institution": "institution",
         }
         cat = cat_map.get(binfo.get("type", "Workshop"), "workshop")
         all_buildings.append((
@@ -160,6 +169,15 @@ def solve_settlement_lp(
             ),
             True,
         ))
+
+    has_water_producer = any(b.category in ("rain_catcher", "extractor") for b, _ in all_buildings)
+    if candidate_buildings and not has_water_producer:
+        rc_info = db.get_building("Rain Catcher")
+        if rc_info:
+            all_buildings.append((
+                BuildingInstance(id=99001, model="Rain Catcher", category="rain_catcher", workplaces=int(rc_info.get("workplaces", 2))),
+                False,
+            ))
 
     avail_deposits = available_deposit_goods(snap, db)
     built_institutions = {b.model for b, _ in all_buildings if b.category == "institution"}
@@ -187,9 +205,16 @@ def solve_settlement_lp(
     # Column metadata: {"kind": ..., "c": float, "ub": float, ...}
     cols: list[dict[str, Any]] = []
 
-    prod_cats = {"workshop", "camp", "gatherer", "fishing", "farm", "mine", "rain_catcher", "blight_post"}
+    prod_cats = {"workshop", "camp", "gatherer", "fishing", "farm", "mine", "rain_catcher", "extractor", "blight_post"}
     bld_var_groups: list[tuple[BuildingInstance, bool, list[int]]] = []
     best_built_grade: dict[str, int] = {}
+    has_built_farm = any(b.category == "farm" for b in snap.buildings)
+    year_sec = max(
+        600.0,
+        (snap.drizzle_duration or 240.0)
+        + (snap.clearance_duration or 240.0)
+        + (snap.storm_duration if snap.storm_duration > 0 else 120.0 * mods["storm_duration_mult"]),
+    )
     for b in snap.buildings:
         if b.workplaces <= 0:
             continue
@@ -202,7 +227,21 @@ def solve_settlement_lp(
         if b.category not in prod_cats or b.workplaces <= 0:
             continue
         binfo = db.get_building(b.model)
-        recipes = binfo.get("recipes") or []
+        recipes = list(binfo.get("recipes") or [])
+        if b.category == "extractor" and not recipes:
+            wtype = str(b.extra.get("waterType", "")).lower()
+            ex_amt = float(binfo.get("producedAmount", 10) or 10)
+            ex_time = max(10.0, float(binfo.get("productionTime", 30.0) or 30.0))
+            if "drizzle" in wtype:
+                w_targets = ["[Water] Drizzle Water"]
+            elif "clearance" in wtype:
+                w_targets = ["[Water] Clearance Water"]
+            elif "storm" in wtype:
+                w_targets = ["[Water] Storm Water"]
+            else:
+                w_targets = ["[Water] Drizzle Water", "[Water] Clearance Water", "[Water] Storm Water"]
+            for wg in w_targets:
+                recipes.append({"producedGood": wg, "amount": ex_amt / len(w_targets), "productionTime": ex_time, "grade": 2, "ingredients": []})
         if not recipes:
             continue
         v_indices: list[int] = []
@@ -213,8 +252,15 @@ def solve_settlement_lp(
             amt = float(rec.get("amount", 1))
             ptime = max(4.0, float(rec.get("productionTime", 30.0)))
             grade = int(rec.get("grade", 1))
-            # Check raw deposit availability for gathering/mining camps
-            if b.category in ("camp", "gatherer", "fishing", "mine"):
+            # Check raw deposit / fertile soil availability
+            if b.category == "farm":
+                if bprof["no_fertile_soil"]:
+                    if is_cand or b.assigned_workers == 0:
+                        continue
+                    eff_factor = 0.05
+                else:
+                    eff_factor = 1.0 if has_built_farm else 0.70
+            elif b.category in ("camp", "gatherer", "fishing", "mine"):
                 # Woodcutters always have trees; others check deposits
                 if out_good not in avail_deposits:
                     if is_cand or b.assigned_workers == 0:
@@ -228,7 +274,11 @@ def solve_settlement_lp(
             # Rainpunk speed bonus if unlocked & engines active
             rp_speed = 1.0 + (0.25 if any(lv > 0 for lv in b.engines) else 0.0)
             dbl = _species_comfort_bonus(snap, b.model, out_good, db)
-            out_rate = (amt / ptime) * rp_speed * (1.0 + dbl) * eff_factor
+            if b.category == "farm":
+                # 1 farmer tends ~6.5 tiles harvested once per year (not every 60s!)
+                out_rate = (amt * 6.5 / year_sec) * (1.0 + dbl) * eff_factor
+            else:
+                out_rate = (amt / ptime) * rp_speed * (1.0 + dbl) * eff_factor
 
             slots = rec.get("ingredients") or []
             # Expand ingredient slot choices (cartesian capped or primary combinations)
@@ -323,12 +373,19 @@ def solve_settlement_lp(
         if demand_rate <= 0.0:
             continue
         val = _compute_need_value(snap, nid, db)
+        ngm = db.get_good(ref_good)
+        is_cf = bool(ngm.get("eatable")) and (
+            str(ngm.get("category", "")) in ("FoodProcessed", "Food")
+            or str(ref_good).startswith("[Food Processed]")
+        )
         need_vars.append(len(cols))
         cols.append({
             "kind": "need",
             "need": nid,
             "good": ref_good,
             "demand_rate": demand_rate,
+            "is_complex_food": is_cf,
+            "fullness": float(ngm.get("eatingFullness", 1.0) or 1.0),
             "ub": 1.0,
             "obj": val,
         })
@@ -337,7 +394,6 @@ def solve_settlement_lp(
     sell_vars: list[int] = []
     tmult = mods["trade_value_mult"]
     a_scale = amber_unit_scale(db)
-    bprof = biome_resource_profile(snap.biome, db)
     trade_pack_goods = {
         "[Packs] Pack of Crops",
         "[Packs] Pack of Building Materials",
@@ -380,6 +436,7 @@ def solve_settlement_lp(
         "[Crafting] Coal": 0.60 * f_mult,
         "[Crafting] Oil": 0.60 * f_mult,
         "[Crafting] Sea Marrow": 0.65 * f_mult,
+        "Blight Fuel": 0.80 * bl_mult,
         "Purging Fire": 0.80 * bl_mult,
     }
     for gname, pval in priority_goods.items():
@@ -461,7 +518,7 @@ def solve_settlement_lp(
         elif k == "stockpile":
             rows_A[good_rows[col["good"]]][idx] += 1.0
 
-    # 4. Caloric food survival: -(sum food*fullness + slack_food) <= -food_demand
+    # 4. Caloric food survival: -(sum food*fullness + complex_needs*fullness + slack_food) <= -food_demand
     food_demand = 0.0
     for rname, sp in snap.species.items():
         if sp.population > 0:
@@ -470,6 +527,9 @@ def solve_settlement_lp(
     r_food = np.zeros(n_vars, dtype=float)
     for idx in food_vars:
         r_food[idx] = -cols[idx]["fullness"]
+    for idx in need_vars:
+        if cols[idx].get("is_complex_food"):
+            r_food[idx] = -cols[idx]["demand_rate"] * cols[idx]["fullness"]
     r_food[slack_food_idx] = -1.0
     rows_A.append(r_food)
     rows_b.append(-food_demand)
@@ -487,13 +547,14 @@ def solve_settlement_lp(
 
     # 6. Blightrot Purging Fire requirement if cysts active/predicted
     if snap.blight.active_cysts > 0 or (snap.prestige >= 3 and snap.year % 3 == 0):
-        cysts_needed = max(snap.blight.active_cysts, 3 if snap.prestige >= 3 and snap.year % 3 == 0 else 0)
+        min_wave = 10 if snap.prestige >= 11 else 5
+        cysts_needed = max(snap.blight.active_cysts, min_wave if snap.prestige >= 3 and snap.year % 3 == 0 else 0)
         fire_rate_needed = max(0.0, cysts_needed - snap.blight.purging_fire_stock) / max(120.0, snap.time_till_next_season)
-        if fire_rate_needed > 0 and "Purging Fire" in good_rows:
+        if fire_rate_needed > 0 and ("Blight Fuel" in good_rows or "Purging Fire" in good_rows):
             r_bl = np.zeros(n_vars, dtype=float)
             # Purging Fire production minus slack_blight >= fire_rate_needed
             for idx, col in enumerate(cols):
-                if col["kind"] == "work" and col["out_good"] == "Purging Fire":
+                if col["kind"] == "work" and col["out_good"] in ("Blight Fuel", "Purging Fire"):
                     r_bl[idx] = -col["out_rate"]
             r_bl[slack_blight_idx] = -1.0
             rows_A.append(r_bl)
@@ -590,9 +651,18 @@ def solve_settlement_lp(
         )
         starter_plan = starter_lp.get("assignments", [])
 
+    slack_pen = (
+        500.0 * float(x[slack_food_idx])
+        + 500.0 * float(x[slack_fuel_idx])
+        + 400.0 * float(x[slack_blight_idx])
+        + 50000.0 * sum(float(x[idx]) for idx in good_slack_idx.values())
+    )
+    econ_obj = float(-res.fun) + slack_pen
+
     return {
         "success": True,
         "objective": round(float(-res.fun), 4),
+        "economic_objective": round(econ_obj, 4),
         "available_workers": available_workers,
         "assigned_total": round(float(sum(x[i] for i, c in enumerate(cols) if c["kind"] == "work")), 2),
         "labor_shadow_value": labor_shadow,
@@ -615,9 +685,17 @@ def evaluate_candidate_building(
     """Counterfactual LP solve: inject candidate building into settlement and measure delta objective."""
     cand_lp = solve_settlement_lp(snap, db, candidate_buildings=[building_name])
     delta_obj = float(cand_lp.get("objective", 0.0)) - float(baseline_lp.get("objective", 0.0))
+    delta_econ = float(cand_lp.get("economic_objective", cand_lp.get("objective", 0.0))) - float(
+        baseline_lp.get("economic_objective", baseline_lp.get("objective", 0.0))
+    )
+    food_relief = max(0.0, float(baseline_lp.get("food_slack", 0.0)) - float(cand_lp.get("food_slack", 0.0)))
+    fuel_relief = max(0.0, float(baseline_lp.get("fuel_slack", 0.0)) - float(cand_lp.get("fuel_slack", 0.0)))
     cand_assignments = [a for a in cand_lp.get("assignments", []) if a.get("is_candidate")]
     return {
         "building": building_name,
         "delta_obj": round(delta_obj, 4),
+        "delta_econ_obj": round(delta_econ, 4),
+        "food_relief": round(food_relief, 4),
+        "fuel_relief": round(fuel_relief, 4),
         "candidate_assignments": cand_assignments,
     }

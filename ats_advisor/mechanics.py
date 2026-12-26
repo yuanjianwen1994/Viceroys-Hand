@@ -18,9 +18,12 @@ def prestige_modifiers(prestige: int) -> dict[str, Any]:
         "leaving_speed_mult": 2.0 if prestige >= 5 else 1.0,
         "building_cost_mult": 1.5 if prestige >= 6 else 1.0,
         "food_consumption_mult": 1.5 if prestige >= 7 else 1.0,
-        "fuel_burn_mult": 1.33 if prestige >= 8 else 1.0,
-        "event_work_speed_mult": 0.67 if prestige >= 9 else 1.0,
+        "fuel_burn_mult": 1.0,
+        "service_consumption_mult": 1.5 if prestige >= 8 else 1.0,
+        "event_work_speed_mult": 1.0,
+        "trader_arrival_mult": 1.33 if prestige >= 9 else 1.0,
         "trade_value_mult": 0.5 if prestige >= 10 else 1.0,
+        "blight_cyst_spawn_mult": 2.0 if prestige >= 11 else 1.0,
         "blight_corruption_mult": 1.5 if prestige >= 11 else 1.0,
         "bp_choices_delta": -2 if prestige >= 12 else 0,
         "cs_choices_delta": -2 if prestige >= 13 else 0,
@@ -28,7 +31,8 @@ def prestige_modifiers(prestige: int) -> dict[str, Any]:
         "decadence_extra": 1.0 if prestige >= 15 else 0.0,
         "initial_bp_delta": -1 if prestige >= 16 else 0,
         "hunger_stacks_per_miss": 2 if prestige >= 17 else 1,
-        "event_penalty_speed_mult": 1.5 if prestige >= 18 else 1.0,
+        "event_penalty_speed_mult": 1.0,
+        "sacrifice_burn_mult": 1.35 if prestige >= 18 else 1.0,
         "glade_amber_tax": prestige >= 19,
         "death_impatience_extra": 0.5 if prestige >= 20 else 0.0,
     }
@@ -105,8 +109,6 @@ def storm_mystery_resolve_penalty(
     hostility_level: int,
 ) -> tuple[int, list[str]]:
     """Estimate flat resolve penalty from negative Storm Forest Mysteries active at given hostility_level."""
-    # Base Storm hostility penalty in AtS is -4 resolve per Hostility Level.
-    # Additional negative Forest Mysteries at minHostility <= hostility_level typically add -2 to -6 resolve each.
     mystery_pen = 0
     active_names: list[str] = []
     for se in snap.seasonal_effects:
@@ -116,12 +118,18 @@ def storm_mystery_resolve_penalty(
             continue
         min_h = int(se.get("minHostility", 0))
         if hostility_level >= min_h:
-            name = str(se.get("model", ""))
+            name = str(se.get("model", "") or se.get("displayName", "") or "")
             active_names.append(name)
-            # Looming Darkness / Creeping Shadows style penalties
-            if "storm penalty" in name.lower():
-                continue  # already captured by base -4/level
-            mystery_pen += 3
+            low_name = name.lower()
+            if "storm penalty" in low_name or "looming darkness" in low_name:
+                continue  # already captured by base -6/level in Storm
+            imp = parse_effect_impacts([se])
+            if imp["global_resolve_delta"] < 0:
+                mystery_pen += abs(int(imp["global_resolve_delta"]))
+            else:
+                desc = f"{name} {se.get('description', '')}".lower()
+                if any(w in desc for w in ("resolve", "满意度")) and not any(w in desc for w in ("fuel", "cyst", "blight", "impatience", "燃料", "囊肿", "急躁")):
+                    mystery_pen += 2
     return mystery_pen, active_names
 
 
@@ -154,24 +162,24 @@ def project_species_resolve(
         rm = db.get_race(rname)
         base = sp.target_resolve
 
-        # Undo current favoring effect from target_resolve
+        # Undo current favoring effect from target_resolve (+5 favored / -5 Negligence on others)
         if snap.favorite_race:
             if snap.favorite_race == rname:
                 base -= 5.0
             else:
-                base += 2.0  # Unfair treatment penalty was -2 (or -5 on higher? Standard is -2/-1)
+                base += 5.0
         # Apply new favoring
         if favor_race and db.get_race(favor_race).get("canBeFavored", True):
             if favor_race == rname:
                 base += 5.0
             else:
-                base -= 2.0
+                base -= 5.0
 
         # Adjust hostility & storm effect delta (Foxes are immune to hostility penalty!)
         if not rm.get("hostilityImmune", False):
-            # Base hostility penalty is -2 per level in Drizzle/Clearance, -4 per level in Storm
-            cur_mult = 4.0 if snap.season == 2 else 2.0
-            new_mult = 4.0 if target_season == 2 else 2.0
+            # Base hostility is -2/level year-round; Looming Darkness adds -4/level in Storm = -6/level total
+            cur_mult = 6.0 if snap.season == 2 else 2.0
+            new_mult = 6.0 if target_season == 2 else 2.0
             base += cur_h_lvl * cur_mult - h_lvl * new_mult
         if target_season == 2 and snap.season != 2:
             base -= new_storm_extra
@@ -189,23 +197,29 @@ def project_species_resolve(
 def blightrot_storm_forecast(snap: SettlementSnapshot) -> dict[str, Any]:
     mods = prestige_modifiers(snap.prestige)
     active_cysts = snap.blight.active_cysts
-    # Estimate additional cysts if Rainpunk engines are running
+    # Estimate additional cysts if Rainpunk engines are running (P11+ doubles cyst generation rate)
     active_engines = sum(
         sum(1 for lv in b.engines if lv > 0) for b in snap.buildings if b.category == "workshop"
     )
-    projected_cysts = active_cysts + (active_engines * 2 if snap.season != 2 else 0)
+    projected_cysts = active_cysts + (
+        int(round(active_engines * 2 * mods["blight_cyst_spawn_mult"])) if snap.season != 2 else 0
+    )
     if mods["periodic_cysts"] and snap.year % 3 == 0 and snap.season != 2 and active_cysts == 0:
-        projected_cysts = max(projected_cysts, 3)
+        min_wave = 10 if snap.prestige >= 11 else 5
+        projected_cysts = max(projected_cysts, min_wave)
 
     corr_per_sec = projected_cysts * 0.16 * mods["blight_corruption_mult"]
     storm_dur = snap.storm_duration if snap.storm_duration > 0 else 120.0 * mods["storm_duration_mult"]
     blight_posts = [b for b in snap.buildings if b.category == "blight_post"]
     fighters = sum(b.assigned_workers for b in blight_posts)
-    # 1 Blight Fighter burns ~1 cyst every ~12-16s (approx 6-8 cysts per 120s Storm)
+    # 1 Blight Fighter burns ~1 cyst every ~12-18s
     cysts_burnable_per_fighter = max(4, int(storm_dur / 18.0))
     req_fighters = 0 if projected_cysts == 0 else max(1, (projected_cysts + cysts_burnable_per_fighter - 1) // cysts_burnable_per_fighter)
-    # Rough hearth max corruption ~ 100
-    unmitigated_pct = min(200.0, (corr_per_sec * storm_dur) / 100.0 * 100.0)
+    calc_pct = (corr_per_sec * storm_dur) / 100.0 * 100.0
+    if snap.blight.predicted_pct > 0:
+        live_pct = snap.blight.predicted_pct * 100.0 if snap.blight.predicted_pct <= 2.5 else snap.blight.predicted_pct
+        calc_pct = max(calc_pct, live_pct)
+    unmitigated_pct = min(200.0, calc_pct)
     return {
         "active_cysts": active_cysts,
         "projected_cysts": projected_cysts,
@@ -216,7 +230,11 @@ def blightrot_storm_forecast(snap: SettlementSnapshot) -> dict[str, Any]:
         "recommended_fighters": req_fighters,
         "unmitigated_storm_corruption_pct": round(unmitigated_pct, 1),
         "hearth_corruption": round(snap.blight.hearth_corruption, 1),
-        "danger": projected_cysts > 0 and (len(blight_posts) == 0 or snap.blight.purging_fire_stock < projected_cysts),
+        "danger": projected_cysts > 0 and (
+            len(blight_posts) == 0
+            or snap.blight.purging_fire_stock < projected_cysts
+            or fighters < req_fighters
+        ),
     }
 
 
@@ -288,7 +306,7 @@ _NO_FERTILE_SOIL_BIOMES = {"The Marshlands", "Marshlands"}
 
 _RW_NATIVE = {
     "deposits": {
-        "[Mat Raw] Clay", "[Mat Raw] Plant Fiber", "[Food Raw] Berries",
+        "[Mat Raw] Clay", "[Mat Raw] Plant Fiber", "[Mat Raw] Plant Fibre", "[Food Raw] Berries",
         "[Food Raw] Mushrooms", "[Food Raw] Roots", "[Food Raw] Vegetables",
         "[Food Raw] Meat", "[Food Raw] Eggs", "[Crafting] Sea Marrow",
         "[Food Raw] Fish", "[Mat Raw] Algae",
@@ -330,12 +348,12 @@ _CRW_NATIVE = {
 _SB_NATIVE = {
     "deposits": {
         "[Mat Raw] Stone", "[Mat Raw] Clay", "[Mat Raw] Reeds",
-        "[Mat Raw] Plant Fiber", "[Food Raw] Berries", "[Food Raw] Mushrooms",
+        "[Mat Raw] Plant Fiber", "[Mat Raw] Plant Fibre", "[Food Raw] Berries", "[Food Raw] Mushrooms",
         "[Food Raw] Roots", "[Food Raw] Meat", "[Food Raw] Herbs",
         "[Food Raw] Grain", "[Crafting] Sea Marrow", "[Food Raw] Fish",
         "[Mat Raw] Algae",
     },
-    "ores": {"[Crafting] Coal", "[Metal] Copper Ore", "[Mat Raw] Salt"},
+    "ores": {"[Crafting] Coal", "[Metal] Copper Ore", "[Mat Raw] Salt", "[Crafting] Salt"},
 }
 _CG_NATIVE = {
     "deposits": {
@@ -347,11 +365,11 @@ _CG_NATIVE = {
 }
 _AT_NATIVE = {
     "deposits": {
-        "[Mat Raw] Clay", "[Mat Raw] Plant Fiber", "[Mat Raw] Leather",
+        "[Mat Raw] Clay", "[Mat Raw] Plant Fiber", "[Mat Raw] Plant Fibre", "[Mat Raw] Leather",
         "[Food Raw] Roots", "[Food Raw] Vegetables", "[Food Raw] Eggs",
         "[Food Raw] Fish", "[Mat Raw] Algae",
     },
-    "ores": {"[Metal] Copper Ore", "[Crafting] Coal", "[Mat Raw] Salt"},
+    "ores": {"[Metal] Copper Ore", "[Crafting] Coal", "[Mat Raw] Salt", "[Crafting] Salt"},
 }
 _RR_NATIVE = {
     "deposits": {
@@ -399,7 +417,7 @@ _DEPOSIT_KEYWORD_GOOD_MAP: list[tuple[tuple[str, ...], str]] = [
     (("root",), "[Food Raw] Roots"),
     (("grain", "wheat", "barley"), "[Food Raw] Grain"),
     (("herb",), "[Food Raw] Herbs"),
-    (("flax", "fiber", "fibre", "cotton"), "[Mat Raw] Plant Fiber"),
+    (("flax", "fiber", "fibre", "cotton"), "[Mat Raw] Plant Fibre"),
     (("reed", "cattail", "rush"), "[Mat Raw] Reeds"),
     (("clay",), "[Mat Raw] Clay"),
     (("stone", "boulder", "rock", "moss rock"), "[Mat Raw] Stone"),
@@ -410,7 +428,7 @@ _DEPOSIT_KEYWORD_GOOD_MAP: list[tuple[tuple[str, ...], str]] = [
     (("sea marrow", "marrow"), "[Crafting] Sea Marrow"),
     (("copper",), "[Metal] Copper Ore"),
     (("coal",), "[Crafting] Coal"),
-    (("salt",), "[Mat Raw] Salt"),
+    (("salt",), "[Crafting] Salt"),
     (("fish", "trout", "eel", "carp"), "[Food Raw] Fish"),
     (("algae", "kelp", "seaweed"), "[Mat Raw] Algae"),
     (("scale",), "[Mat Raw] Scales"),
@@ -456,6 +474,10 @@ def _resolve_deposit_names_detailed(
                 matched_primary.add(gid)
         primary.update(matched_primary)
         for pg in matched_primary:
+            if pg == "[Mat Raw] Plant Fibre":
+                primary.add("[Mat Raw] Plant Fiber")
+            elif pg == "[Crafting] Salt":
+                primary.add("[Mat Raw] Salt")
             for eg, _ch in _DEPOSIT_BYPRODUCTS.get(pg, ()):
                 byproducts.add(eg)
                 sources.setdefault(eg, set()).add(pg)
@@ -487,22 +509,24 @@ _DEPOSIT_BYPRODUCTS: dict[str, tuple[tuple[str, float], ...]] = {
     "[Mat Raw] Stone": (("[Food Raw] Roots", 0.30), ("[Mat Raw] Clay", 0.25), ("[Food Raw] Insects", 0.20)),
     "[Crafting] Sea Marrow": (("[Mat Raw] Stone", 0.35), ("[Food Raw] Insects", 0.20), ("[Valuable] Ancient Tablet", 0.05)),
     "[Mat Raw] Plant Fiber": (("[Food Raw] Insects", 0.30), ("[Food Raw] Herbs", 0.25), ("[Food Raw] Grain", 0.20)),
+    "[Mat Raw] Plant Fibre": (("[Food Raw] Insects", 0.30), ("[Food Raw] Herbs", 0.25), ("[Food Raw] Grain", 0.20)),
     "[Mat Raw] Reeds": (("[Mat Raw] Clay", 0.35), ("[Food Raw] Roots", 0.25), ("[Food Raw] Eggs", 0.15)),
-    "[Food Raw] Berries": (("[Mat Raw] Plant Fiber", 0.30), ("[Crafting] Dye", 0.25), ("[Mat Raw] Wood", 0.20)),
-    "[Food Raw] Vegetables": (("[Food Raw] Insects", 0.30), ("[Food Raw] Roots", 0.25), ("[Mat Raw] Plant Fiber", 0.20)),
+    "[Food Raw] Berries": (("[Mat Raw] Plant Fibre", 0.30), ("[Mat Raw] Plant Fiber", 0.30), ("[Crafting] Dye", 0.25), ("[Mat Raw] Wood", 0.20)),
+    "[Food Raw] Vegetables": (("[Food Raw] Insects", 0.30), ("[Food Raw] Roots", 0.25), ("[Mat Raw] Plant Fibre", 0.20), ("[Mat Raw] Plant Fiber", 0.20)),
     "[Food Raw] Mushrooms": (("[Food Raw] Insects", 0.30), ("[Food Raw] Herbs", 0.25), ("[Mat Raw] Leather", 0.15)),
     "[Food Raw] Roots": (("[Food Raw] Herbs", 0.25), ("[Mat Raw] Clay", 0.20), ("[Food Raw] Insects", 0.20)),
-    "[Food Raw] Grain": (("[Mat Raw] Plant Fiber", 0.30), ("[Food Raw] Roots", 0.20), ("[Food Raw] Insects", 0.20)),
+    "[Food Raw] Grain": (("[Mat Raw] Plant Fibre", 0.30), ("[Mat Raw] Plant Fiber", 0.30), ("[Food Raw] Roots", 0.20), ("[Food Raw] Insects", 0.20)),
     "[Food Raw] Herbs": (("[Food Raw] Berries", 0.25), ("[Food Raw] Roots", 0.25), ("[Food Raw] Insects", 0.20)),
     "[Food Raw] Meat": (("[Mat Raw] Leather", 0.45), ("[Food Raw] Eggs", 0.25), ("[Food Raw] Insects", 0.25), ("[Crafting] Sea Marrow", 0.15)),
     "[Food Raw] Eggs": (("[Food Raw] Meat", 0.30), ("[Mat Raw] Leather", 0.20), ("[Food Raw] Insects", 0.20)),
     "[Food Raw] Insects": (("[Mat Raw] Leather", 0.20), ("[Food Raw] Meat", 0.20), ("[Food Raw] Herbs", 0.15)),
     "[Food Raw] Fish": (("[Mat Raw] Scales", 0.35), ("[Mat Raw] Algae", 0.25), ("[Metal] Copper Ore", 0.15)),
-    "[Mat Raw] Algae": (("[Food Raw] Fish", 0.30), ("[Food Raw] Herbs", 0.25), ("[Mat Raw] Salt", 0.15)),
+    "[Mat Raw] Algae": (("[Food Raw] Fish", 0.30), ("[Food Raw] Herbs", 0.25), ("[Crafting] Salt", 0.15), ("[Mat Raw] Salt", 0.15)),
     "[Mat Raw] Scales": (("[Food Raw] Fish", 0.30), ("[Crafting] Sea Marrow", 0.20), ("[Metal] Copper Ore", 0.20)),
     "[Crafting] Coal": (("[Mat Raw] Stone", 0.30), ("[Metal] Copper Ore", 0.20)),
     "[Metal] Copper Ore": (("[Mat Raw] Clay", 0.25), ("[Mat Raw] Stone", 0.25), ("[Metal] Crystalized Dew", 0.10)),
     "[Mat Raw] Salt": (("[Mat Raw] Stone", 0.25), ("[Mat Raw] Clay", 0.20), ("[Crafting] Coal", 0.15)),
+    "[Crafting] Salt": (("[Mat Raw] Stone", 0.25), ("[Mat Raw] Clay", 0.20), ("[Crafting] Coal", 0.15)),
 }
 _BIOME_SCARCE_GOODS: dict[str, set[str]] = {
     "Moorlands": {"[Valuable] Ancient Tablet", "[Tools] Simple Tools", "[Mat Raw] Stone", "[Mat Raw] Wood"},
@@ -512,7 +536,7 @@ _BIOME_SCARCE_GOODS: dict[str, set[str]] = {
     "Cave": {"[Mat Raw] Wood", "[Crafting] Coal", "[Crafting] Oil", "[Crafting] Sea Marrow"},
     "Royal Woodlands": {"[Mat Raw] Stone", "[Mat Raw] Clay", "[Metal] Copper Ore"},
     "Forest": {"[Mat Raw] Stone", "[Mat Raw] Clay", "[Metal] Copper Ore"},
-    "The Marshlands": {"[Food Raw] Grain", "[Food Raw] Vegetables", "[Mat Raw] Plant Fiber", "[Mat Processed] Fabric"},
+    "The Marshlands": {"[Food Raw] Grain", "[Food Raw] Vegetables", "[Mat Raw] Plant Fiber", "[Mat Raw] Plant Fibre", "[Mat Processed] Fabric"},
     "Ashen Thicket": {"[Valuable] Amber"},
     "Wasteland": {"[Valuable] Amber"},
     "Coastal Grove": {"[Mat Raw] Wood", "[Mat Raw] Stone", "[Mat Raw] Clay"},
@@ -527,6 +551,7 @@ CORE_LOCKED_GOODS = {
     "Hearth Parts",
     "[Tools] Simple Tools",
     "[Tools] Infused Tools",
+    "[Mat Processed] Pipe",
     "[Mat Processed] Pipes",
 }
 
@@ -675,7 +700,8 @@ def compute_strategic_reserves(
     seal_need_goods = collect_active_seal_goods(snap, db)
 
     p6_build = mods["building_cost_mult"]
-    p8_fuel = mods["fuel_burn_mult"]
+    p8_service = mods["service_consumption_mult"]
+    p18_sac = mods["sacrifice_burn_mult"]
     diff_mult = 1.0 + 0.025 * float(snap.prestige)
     a_scale = amber_unit_scale(db)
     trade_pack_goods = {
@@ -686,10 +712,11 @@ def compute_strategic_reserves(
     }
     raw_build_goods = {
         "[Mat Raw] Stone", "[Mat Raw] Clay", "[Mat Raw] Leather",
-        "[Mat Raw] Plant Fiber", "[Mat Raw] Reeds", "[Metal] Copper Ore",
+        "[Mat Raw] Plant Fiber", "[Mat Raw] Plant Fibre", "[Mat Raw] Reeds", "[Metal] Copper Ore",
     }
     processed_build_goods = {"[Mat Processed] Planks", "[Mat Processed] Bricks", "[Mat Processed] Fabric"}
-    sacrifice_fuels = {"[Crafting] Coal", "[Crafting] Oil", "[Crafting] Sea Marrow"}
+    hostility_sac_fuels = {"[Crafting] Coal"}
+    utility_sac_fuels = {"[Crafting] Oil", "[Crafting] Sea Marrow"}
 
     goods_to_eval = (set(snap.goods.keys()) | {r.good_name for r in snap.trade_routes}) - {"[Valuable] Amber"}
     out: dict[str, dict[str, Any]] = {}
@@ -723,10 +750,10 @@ def compute_strategic_reserves(
             reserve = max(stock, 16) if rep_left > 1.5 else 4
             hard_locked = True
             reasons.append("开箱/事件冲声望神器")
-        elif g == "[Mat Processed] Pipes":
-            if snap.year <= 4:
-                reserve = max(reserve, max(6, int(round(6 * p6_build))))
-                reasons.append("雨朋克管道关键战略物资")
+        elif g in ("[Mat Processed] Pipe", "[Mat Processed] Pipes"):
+            pipe_floor = max(6, int(round(6 * p6_build))) if snap.year <= 4 else 4
+            reserve = max(reserve, pipe_floor)
+            reasons.append("雨朋克管道关键战略物资")
         elif g == "[Valuable] Ancient Tablet":
             if snap.biome in ("Scarlet Orchard", "Moorlands", "Sealed Biome") or snap.year <= 2:
                 reserve = max(reserve, 2)
@@ -749,20 +776,25 @@ def compute_strategic_reserves(
                 reserve = max(reserve, int(round(species_need_pops[g] * 2.5)))
                 reasons.append("匹配种族高级食物满意度需求")
 
-        # 3. Fuel & Storm Sacrifice reserve
+        # 3. Fuel & Storm Sacrifice reserve (only Wood/Coal reduce Hostility; Oil/Sea Marrow are event/speed sacrifices)
         if gm.get("canBeBurned"):
             if fuel_shortage and stock > 0:
                 reserve = max(reserve, stock)
                 hard_locked = True
-                reasons.append("燃料续航需覆盖完整风暴季（含P2/P8修正），禁止变卖")
-            elif g in sacrifice_fuels:
+                reasons.append("燃料续航需覆盖完整风暴季（含P2修正），禁止变卖")
+            elif g in hostility_sac_fuels:
                 base_f = 20 if not is_renewable else 12
-                base_f = int(round(base_f * (1.35 if bprof["wood_scarce"] else 1.0) * (1.35 if p8_fuel > 1.0 else 1.0)))
+                base_f = int(round(base_f * (1.35 if bprof["wood_scarce"] else 1.0) * p18_sac))
                 reserve = max(reserve, base_f)
-                reasons.append("保留风暴火塘献祭/事件应急燃料")
+                reasons.append("保留风暴火塘降敌意献祭燃料")
+            elif g in utility_sac_fuels:
+                base_u = 10 if not is_renewable else 6
+                base_u = int(round(base_u * (1.25 if bprof["wood_scarce"] else 1.0)))
+                reserve = max(reserve, base_u)
+                reasons.append("保留解事件加速/备用燃料")
             elif g == "[Mat Raw] Wood":
                 base_w = 50 if bprof["wood_scarce"] else 35
-                reserve = max(reserve, int(round(base_w * p6_build)))
+                reserve = max(reserve, int(round(base_w * p6_build * (1.15 if p18_sac > 1.0 else 1.0))))
                 reasons.append("基础建造与燃料保留线")
 
         # 4. Building & Raw Construction Materials
@@ -780,8 +812,9 @@ def compute_strategic_reserves(
         if g == "[Packs] Pack of Provisions":
             reserve = max(reserve, 8 if snap.prestige >= 10 else 5)
             reasons.append("商路发车运营资本")
-        if (cat == "Needs" or g.startswith("[Needs] ")) and g in species_need_pops:
-            reserve = max(reserve, int(round(species_need_pops[g] * 2.0)))
+        if (cat in ("Needs", "Consumable Items") or g.startswith("[Needs] ")) and g in species_need_pops:
+            need_mult = p8_service if g in ("[Needs] Ale", "[Needs] Incense", "[Needs] Scrolls", "[Needs] Training Gear", "[Needs] Wine", "[Needs] Tea") else 1.0
+            reserve = max(reserve, int(round(species_need_pops[g] * 2.0 * need_mult)))
             reasons.append("匹配居民衣物/服务需求")
         if g in order_need_amounts:
             reserve += order_need_amounts[g]
@@ -973,7 +1006,7 @@ def detect_settlement_archetype(
 
     # 5. Orders & Agro Tempo signals
     farm_blds = sum(1 for b in snap.buildings if b.category == "farm")
-    if farm_blds >= 1 or any(k in b_low for k in ("small farm", "plantation", "herb garden", "ranch")):
+    if farm_blds >= 1 or any(k in b_low for k in ("small farm", "smallfarm", "plantation", "herb garden", "ranch", "grove", "homestead")):
         scores["orders_tempo"] += 3.0
         reasons["orders_tempo"].append("农牧底座稳定供应食物/原料")
     pending_orders = sum(1 for o in snap.orders if not o.is_failed and (not o.picked or not o.can_complete))
@@ -1355,7 +1388,7 @@ def build_settlement_context(
     built_or_unlocked = {b.model for b in snap.buildings} | set(snap.unlocked_buildings)
     built_cats = {b.category for b in snap.buildings}
     has_farm = ("farm" in built_cats) or any(
-        any(f in b for f in ("Small Farm", "Plantation", "Herb Garden", "Forester"))
+        any(f in b for f in ("Small Farm", "SmallFarm", "Plantation", "Herb Garden", "Forester", "Grove", "Homestead"))
         for b in built_or_unlocked
     )
     has_rainpunk = any(b.rainpunk_unlocked or any(lv > 0 for lv in b.engines) for b in snap.buildings)

@@ -502,7 +502,7 @@
       "eatable": false,
       "eatingFullness": 0.0,
       "canBeBurned": true,
-      "burningTime": 18.0,
+      "burningTime": 12.0,
       "tradingSellValue": 0.14,
       "tradingBuyValue": 0.4,
       "zh": "木材",
@@ -576,11 +576,11 @@
     },
     "[Mat Raw] Algae": {
       "id": "[Mat Raw] Algae",
-      "category": "Fuel",
+      "category": "Crafting",
       "eatable": false,
       "eatingFullness": 0.0,
-      "canBeBurned": true,
-      "burningTime": 20.0,
+      "canBeBurned": false,
+      "burningTime": 0.0,
       "tradingSellValue": 0.24,
       "tradingBuyValue": 0.65,
       "zh": "水藻",
@@ -931,7 +931,7 @@
       "eatable": false,
       "eatingFullness": 0.0,
       "canBeBurned": true,
-      "burningTime": 45.0,
+      "burningTime": 40.0,
       "tradingSellValue": 0.55,
       "tradingBuyValue": 1.3,
       "zh": "煤炭",
@@ -944,7 +944,7 @@
       "eatable": false,
       "eatingFullness": 0.0,
       "canBeBurned": true,
-      "burningTime": 35.0,
+      "burningTime": 25.0,
       "tradingSellValue": 0.55,
       "tradingBuyValue": 1.3,
       "zh": "油",
@@ -957,7 +957,7 @@
       "eatable": false,
       "eatingFullness": 0.0,
       "canBeBurned": true,
-      "burningTime": 60.0,
+      "burningTime": 40.0,
       "tradingSellValue": 0.85,
       "tradingBuyValue": 2.0,
       "zh": "海洋精华",
@@ -7263,18 +7263,14 @@
       "desc_zh": ""
     },
     "Bats Shrine": {
-      "type": "Institution",
-      "workplaces": 2,
+      "type": "Shrine",
+      "workplaces": 0,
       "locaKey": "Building_BatsShrine_Name",
       "cost": {
         "[Mat Processed] Planks": 6,
         "[Mat Processed] Bricks": 4,
         "[Mat Processed] Fabric": 4
       },
-      "providedNeeds": [
-        "Brawling",
-        "Education"
-      ],
       "passive": "Bat exile diligence mechanic",
       "id": "Bats Shrine",
       "zh": "庄园法庭",
@@ -42873,18 +42869,14 @@
       "desc_zh": ""
     },
     "Flawless Bats Shrine": {
-      "type": "Institution",
-      "workplaces": 2,
+      "type": "Shrine",
+      "workplaces": 0,
       "locaKey": "Building_BatsShrine_Name",
       "cost": {
         "[Mat Processed] Planks": 6,
         "[Mat Processed] Bricks": 4,
         "[Mat Processed] Fabric": 4
       },
-      "providedNeeds": [
-        "Brawling",
-        "Education"
-      ],
       "passive": "Bat exile diligence mechanic",
       "id": "Flawless Bats Shrine",
       "zh": "无瑕庄园法庭",
@@ -42892,18 +42884,14 @@
       "desc_zh": "由村民参与的法庭。村民们会聚集在那里，选出某一个族群中最不受欢迎的成员，并将他们送回火山城——这能够杀鸡儆猴，促使那些留下来的人更加努力工作。"
     },
     "Haunted Bats Shrine": {
-      "type": "Institution",
-      "workplaces": 2,
+      "type": "Shrine",
+      "workplaces": 0,
       "locaKey": "Building_BatsShrine_Name",
       "cost": {
         "[Mat Processed] Planks": 6,
         "[Mat Processed] Bricks": 4,
         "[Mat Processed] Fabric": 4
       },
-      "providedNeeds": [
-        "Brawling",
-        "Education"
-      ],
       "passive": "Bat exile diligence mechanic",
       "id": "Haunted Bats Shrine",
       "zh": "闹鬼庄园法庭",
@@ -42911,18 +42899,14 @@
       "desc_zh": "由村民参与的法庭。村民们会聚集在那里，选出某一个族群中最不受欢迎的成员，并将他们送回火山城——这能够杀鸡儆猴，促使那些留下来的人更加努力工作。"
     },
     "Hallowed Bats Shrine": {
-      "type": "Institution",
-      "workplaces": 2,
+      "type": "Shrine",
+      "workplaces": 0,
       "locaKey": "Building_BatsShrine_Name",
       "cost": {
         "[Mat Processed] Planks": 6,
         "[Mat Processed] Bricks": 4,
         "[Mat Processed] Fabric": 4
       },
-      "providedNeeds": [
-        "Brawling",
-        "Education"
-      ],
       "passive": "Bat exile diligence mechanic",
       "id": "Hallowed Bats Shrine",
       "zh": "神圣庄园法庭",
@@ -42930,18 +42914,14 @@
       "desc_zh": "由村民参与的法庭。村民们会聚集在那里，选出某一个族群中最不受欢迎的成员，并将他们送回火山城——这能够杀鸡儆猴，促使那些留下来的人更加努力工作。"
     },
     "Purified Bats Shrine": {
-      "type": "Institution",
-      "workplaces": 2,
+      "type": "Shrine",
+      "workplaces": 0,
       "locaKey": "Building_BatsShrine_Name",
       "cost": {
         "[Mat Processed] Planks": 6,
         "[Mat Processed] Bricks": 4,
         "[Mat Processed] Fabric": 4
       },
-      "providedNeeds": [
-        "Brawling",
-        "Education"
-      ],
       "passive": "Bat exile diligence mechanic",
       "id": "Purified Bats Shrine",
       "zh": "净化庄园法庭",
@@ -42949,18 +42929,14 @@
       "desc_zh": "由村民参与的法庭。村民们会聚集在那里，选出某一个族群中最不受欢迎的成员，并将他们送回火山城——这能够杀鸡儆猴，促使那些留下来的人更加努力工作。"
     },
     "Purged Bats Shrine": {
-      "type": "Institution",
-      "workplaces": 2,
+      "type": "Shrine",
+      "workplaces": 0,
       "locaKey": "Building_BatsShrine_Name",
       "cost": {
         "[Mat Processed] Planks": 6,
         "[Mat Processed] Bricks": 4,
         "[Mat Processed] Fabric": 4
       },
-      "providedNeeds": [
-        "Brawling",
-        "Education"
-      ],
       "passive": "Bat exile diligence mechanic",
       "id": "Purged Bats Shrine",
       "zh": "净化庄园法庭",
@@ -42968,18 +42944,14 @@
       "desc_zh": "由村民参与的法庭。村民们会聚集在那里，选出某一个族群中最不受欢迎的成员，并将他们送回火山城——这能够杀鸡儆猴，促使那些留下来的人更加努力工作。"
     },
     "Holy Bats Shrine": {
-      "type": "Institution",
-      "workplaces": 2,
+      "type": "Shrine",
+      "workplaces": 0,
       "locaKey": "Building_BatsShrine_Name",
       "cost": {
         "[Mat Processed] Planks": 6,
         "[Mat Processed] Bricks": 4,
         "[Mat Processed] Fabric": 4
       },
-      "providedNeeds": [
-        "Brawling",
-        "Education"
-      ],
       "passive": "Bat exile diligence mechanic",
       "id": "Holy Bats Shrine",
       "zh": "圣洁庄园法庭",

@@ -1336,11 +1336,18 @@ function renderSpeciesAndMicro(rep) {
   if (micro.drizzle_favor_plan?.favor_race) {
     mParts.push(`<div><b>☀️ 晴/雨季偏袒建议：</b>${fmtLabel(micro.drizzle_favor_plan.favor_label)}（总声望增速 <span class="num">${micro.drizzle_favor_plan.total_rpm}</span>/分）</div>`);
   }
+  if (micro.firekeeper_advice?.race_label) {
+    mParts.push(`<div><b>🔥 护火者建议：</b>${fmtLabel(micro.firekeeper_advice.race_label)}（${esc(micro.firekeeper_advice.reason)}）</div>`);
+  }
   if (spPlan.pull_woodcutters > 0 || spPlan.favor_race) {
     mParts.push(`<div><b>⛈️ 风暴预案：</b>撤下 <b class="num">${spPlan.pull_woodcutters}</b> 名伐木工${spPlan.favor_race ? ` + 偏袒 <b>${esc(spPlan.favor_race)}</b>` : ''}</div>`);
   }
   if (micro.sacrifice_plan) {
     mParts.push(`<div class="tag warn" style="margin-top:5px;">🔥 需火塘献祭：${fmtLabel(micro.sacrifice_plan.fuel_label)} ×${micro.sacrifice_plan.stacks} 档</div>`);
+  }
+  const rpAdvice = (micro.rainpunk_advice || []).slice(0, 3);
+  if (rpAdvice.length) {
+    mParts.push('<div style="margin-top:8px;"><b>💧 雨朋克舒适度建议：</b><ul class="reasons">' + rpAdvice.map(r => `<li>${esc(r)}</li>`).join('') + '</ul></div>');
   }
   const actDebs = micro.active_event_debuffs?.active_list || [];
   if (actDebs.length) {

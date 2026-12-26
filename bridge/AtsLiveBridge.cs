@@ -134,7 +134,7 @@ namespace AtsLiveBridge
     public sealed class BridgeBehaviour : MonoBehaviour
     {
         private const int Port = 27182;
-        private const string BridgeVersion = "1.6.0";
+        private const string BridgeVersion = "1.7.0";
         private static readonly JsonSerializerSettings SafeJsonSettings = new JsonSerializerSettings
         {
             ReferenceLoopHandling = ReferenceLoopHandling.Ignore,
@@ -413,6 +413,12 @@ namespace AtsLiveBridge
             }
         }
 
+        private static int ResolvePrestigeLevel(DifficultyModel d)
+        {
+            if (d == null) return 0;
+            return d.isAscension ? (d.ascensionIndex + 1) : 0;
+        }
+
         private void RecordError(string scope, Exception ex)
         {
             string msg = scope + ": " + ex.Message;
@@ -550,6 +556,8 @@ namespace AtsLiveBridge
 
                         var recList = new List<object>();
                         var wm = b as WorkshopModel;
+                        var bpm = b as BlightPostModel;
+                        var exm = b as ExtractorModel;
                         var cm = b as CampModel;
                         var gm = b as GathererHutModel;
                         var fhm = b as FishingHutModel;
@@ -559,9 +567,10 @@ namespace AtsLiveBridge
                         var im = b as InstitutionModel;
                         var hm = b as HouseModel;
 
-                        if (wm != null && wm.recipes != null)
+                        var wsRecipes = wm != null ? wm.recipes : (bpm != null ? bpm.recipes : null);
+                        if (wsRecipes != null)
                         {
-                            foreach (var r in wm.recipes)
+                            foreach (var r in wsRecipes)
                             {
                                 if (r == null) continue;
                                 var slots = new List<object>();
@@ -652,6 +661,8 @@ namespace AtsLiveBridge
                                     { "amount", r.producedGood.amount },
                                     { "grade", r.grade != null ? r.grade.level : 2 },
                                     { "productionTime", r.plantingTime + r.harvestTime },
+                                    { "plantingTime", r.plantingTime },
+                                    { "harvestTime", r.harvestTime },
                                     { "ingredients", new List<object>() }
                                 });
                             }
@@ -687,6 +698,12 @@ namespace AtsLiveBridge
                                     { "ingredients", new List<object>() }
                                 });
                             }
+                        }
+                        else if (exm != null)
+                        {
+                            bDict["producedAmount"] = exm.producedAmount;
+                            bDict["productionTime"] = exm.productionTime;
+                            bDict["baseTankCapacity"] = exm.baseTankCapacity;
                         }
                         else if (im != null)
                         {
@@ -834,7 +851,8 @@ namespace AtsLiveBridge
                         {
                             { "id", d.Name },
                             { "index", d.index },
-                            { "prestige", d.ascensionIndex },
+                            { "prestige", ResolvePrestigeLevel(d) },
+                            { "isAscension", d.isAscension },
                             { "displayName", d.GetRawDisplayName() },
                             { "blightFootprintRate", d.blightFootprintRate },
                             { "blightCorruptionRate", d.blightCorruptionRate }
@@ -902,7 +920,7 @@ namespace AtsLiveBridge
                         { "biomeName", cond.biomeName },
                         { "mapName", cond.mapName },
                         { "difficulty", cond.difficulty },
-                        { "prestige", diffModel != null ? diffModel.ascensionIndex : 0 },
+                        { "prestige", ResolvePrestigeLevel(diffModel) },
                         { "reputationToWin", cond.reputationToWin },
                         { "reputationPenaltyToLoose", cond.reputationPenaltyToLoose },
                         { "reputationPenaltyPerSec", cond.reputationPenaltyPerSec },

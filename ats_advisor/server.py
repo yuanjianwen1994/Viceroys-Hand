@@ -104,8 +104,9 @@ class AdvisorStateHub:
             while not self._stop_event.wait(interval_sec):
                 try:
                     self.refresh_once()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    if os.environ.get("ATS_DEBUG"):
+                        print(f"[Poller] refresh_once error: {exc}", file=sys.stderr)
 
         self._thread = threading.Thread(target=_loop, daemon=True, name="AtsAdvisorPoller")
         self._thread.start()
@@ -231,8 +232,9 @@ def create_server(hub: AdvisorStateHub) -> ThreadingHTTPServer:
                             self.wfile.write(msg)
                             self.wfile.flush()
                         time.sleep(0.5)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    if os.environ.get("ATS_DEBUG"):
+                        print(f"[Poller] refresh_once error: {exc}", file=sys.stderr)
                 return
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
 

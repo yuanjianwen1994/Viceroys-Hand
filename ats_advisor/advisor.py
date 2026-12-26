@@ -29,7 +29,7 @@ from ats_advisor.mechanics import (
     species_rpm,
 )
 from ats_advisor.models import AdvisorReport, AlertItem, SettlementSnapshot
-from ats_advisor.storm_solver import solve_storm_and_micro
+from ats_advisor.storm_solver import effective_resolve_threshold, solve_storm_and_micro
 
 SEASON_NAMES = {0: "雨季 (Drizzle)", 1: "晴季 (Clearance)", 2: "风暴 (Storm)"}
 
@@ -303,7 +303,7 @@ class AdvisorEngine:
         for rname, sp in snap.species.items():
             if sp.population <= 0:
                 continue
-            thr = species_resolve_threshold(rname, sp.reputation_gained, snap.prestige, self.db)
+            thr = effective_resolve_threshold(rname, sp, snap, self.db)
             cur_rpm = species_rpm(rname, sp.current_resolve, sp.population, thr, self.db)
             total_rpm += cur_rpm
             storm_proj = (micro_plan.get("storm_plan") or {}).get("projected_storm_resolve", {}).get(rname, sp.target_resolve)

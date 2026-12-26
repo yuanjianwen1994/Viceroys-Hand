@@ -21,6 +21,10 @@ datas = [
     (os.path.join(ROOT, "assets", "app_icon.png"), "assets"),
 ] + wv_datas + pn_datas + cl_datas
 
+_live_db = os.path.join(ROOT, "data", "game_db_live.json")
+if os.path.exists(_live_db):
+    datas.append((_live_db, "data"))
+
 binaries = wv_bins + pn_bins + cl_bins
 
 hiddenimports = [

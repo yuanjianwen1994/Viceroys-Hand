@@ -44,6 +44,8 @@ _BUILD_COST_WEIGHTS: dict[str, float] = {
     "[Mat Processed] Parts": 2.8,
     "Hearth Parts": 4.0,
     "[Mat Processed] Wildfire Essence": 4.0,
+    "Hearth Parts": 4.0,
+    "[Mat Processed] Pipe": 1.6,
     "[Mat Processed] Pipes": 1.6,
     "[Metal] Copper Bar": 1.2,
     "[Metal] Crystalized Dew": 1.2,
@@ -54,6 +56,21 @@ _BUILD_COST_WEIGHTS: dict[str, float] = {
     "[Mat Raw] Plant Fiber": 0.2,
     "[Mat Raw] Plant Fibre": 0.2,
     "[Mat Raw] Reeds": 0.2,
+}
+
+_INSTITUTION_PASSIVE_BONUS: dict[str, tuple[float, str]] = {
+    "Guild House": (7.5, "行会福利（每交易75琥珀+1全局满意度）"),
+    "Temple": (8.0, "火焰圣礼（火塘献祭永久降敌意）"),
+    "Monastery": (7.5, "绿啤酒（常驻 -100 森林敌意）"),
+    "Tavern": (6.5, "吟游诗人的传说（常驻 +3 全局满意度）"),
+    "Tea Doctor": (6.0, "精制食物消耗叠加全局满意度"),
+    "Forum": (6.0, "公共表演（+15% 全局双倍产出）"),
+    "Clan Hall": (6.0, "古老传统（采集营地产量 +100%）"),
+    "Market": (5.0, "市场推车（+10 全局运输能力）"),
+    "Bath House": (5.5, "良好健康（+25% 全局生产速度）"),
+    "Academy": (5.0, "探索/废墟联动收益"),
+    "Explorers' Lodge": (5.0, "探索空地加满意度"),
+    "Feast Hall": (4.5, "额外满意度增益"),
 }
 
 
@@ -110,6 +127,7 @@ def _archetype_building_bonus(
     recipes: list[dict[str, Any]],
     arch: dict[str, Any],
     matched_species_needs: bool,
+    no_fertile_soil: bool = False,
 ) -> tuple[float, str]:
     aid = arch["primary"]["id"]
     aname = arch["primary"]["name"]
@@ -118,7 +136,7 @@ def _archetype_building_bonus(
         if any(k in bname for k in ("Guild House", "Market", "Forum", "Provisioner", "Supplier", "Scribe")) or "[Packs]" in goods_str:
             return 2.8, f"契合流派【{aname}】贸易/打包引擎"
     elif aid == "tools_explorer":
-        if "[Tools]" in goods_str or "[Metal]" in goods_str or btype == "Mine" or "Explorers" in bname:
+        if "[Tools]" in goods_str or "[Metal]" in goods_str or btype == "Mine" or "Explorers" in bname or "Academy" in bname:
             return 3.0, f"契合流派【{aname}】工具/金属线"
     elif aid == "hostility_rainpunk":
         if any(k in bname for k in ("Temple", "Monastery", "Kiln", "Druid")) or "[Crafting] Coal" in goods_str or "[Crafting] Oil" in goods_str:
@@ -127,7 +145,7 @@ def _archetype_building_bonus(
         if (btype == "Institution" or any("[Food Processed]" in str(r.get("producedGood", "")) for r in recipes)) and matched_species_needs:
             return 2.5, f"契合流派【{aname}】满意度冲刺"
     elif aid == "orders_tempo":
-        if btype == "Farm" or any(k in bname for k in ("Ranch", "Bakery", "Field Kitchen", "Provisioner")):
+        if (btype == "Farm" and not no_fertile_soil) or any(k in bname for k in ("Ranch", "Bakery", "Field Kitchen", "Provisioner")):
             return 2.2, f"契合流派【{aname}】农牧与稳定节奏"
     return 0.0, ""
 
@@ -162,11 +180,12 @@ def evaluate_blueprints(
     arch = archetype or detect_settlement_archetype(snap, db, lp_base)
     sctx = ctx or build_settlement_context(snap, db, lp_base, archetype=arch)
     mods = prestige_modifiers(snap.prestige)
-    bprof = biome_resource_profile(snap.biome, db)
+    bprof = biome_resource_profile(snap.biome, db, live_biome_resources=snap.biome_resources)
     shadow = lp_base.get("shadow_prices", {})
     avail_deposits = available_deposit_goods(snap, db)
     rep_left = max(1.0, float(snap.reputation_to_win) - snap.reputation)
-    is_early = snap.year == 1 and snap.season == 0 and len(snap.discovered_glades) == 0
+    real_glades = [g for g in snap.discovered_glades if g.model != "Available Field Resources"]
+    is_early = snap.year == 1 and snap.season == 0 and len(real_glades) == 0
     quest_demands = sctx.get("quest_good_demands") or {}
     quest_tags = sctx.get("quest_action_tags") or set()
     active_cs_text = str(sctx.get("active_cs_text") or "")
@@ -202,10 +221,18 @@ def evaluate_blueprints(
         workplaces = int(binfo.get("workplaces", 2) or 2)
         reasons: list[str] = []
 
-        # 1. Counterfactual LP gain
+        # 1. Counterfactual LP gain (calibrated to exclude artificial -500 emergency slack explosion)
         cf = evaluate_candidate_building(snap, db, bname, lp_base)
-        lp_delta = float(cf.get("delta_obj", 0.0))
-        if lp_delta > 0.5:
+        raw_econ = float(cf.get("delta_econ_obj", cf.get("delta_obj", 0.0)))
+        food_rel = float(cf.get("food_relief", 0.0))
+        fuel_rel = float(cf.get("fuel_relief", 0.0))
+        lp_econ_pts = max(0.0, min(18.0, raw_econ * 1.4))
+        lp_crisis_pts = min(10.0, food_rel * 65.0) + min(8.0, fuel_rel * 60.0)
+        lp_pts = lp_econ_pts + lp_crisis_pts
+        lp_delta = lp_pts / 1.4
+        if lp_crisis_pts >= 2.0:
+            reasons.append(f"LP 缓解生存紧缺并提升产线净收益 (+{lp_pts:.1f})")
+        elif lp_delta > 0.5:
             reasons.append(f"LP供应链净收益 +{lp_delta:.1f}")
 
         # 2. Recipes: differentiated building-mat diminishing returns + win/survival engines
@@ -233,7 +260,7 @@ def evaluate_blueprints(
                     else:
                         synergy += gain * 0.25
 
-            is_complex_food = gcat == "FoodProcessed" or g.startswith("[Food Processed]")
+            is_complex_food = gcat in ("FoodProcessed", "Food") and g.startswith("[Food Processed]")
             if is_complex_food:
                 has_scaling_recipe = True
                 if matched_need:
@@ -255,7 +282,7 @@ def evaluate_blueprints(
                     mat_upgrades.append((m_val, f"升级建材 {grade}星 {db.t(g)}"))
                 continue
 
-            # Win-condition / survival engines
+            # Win-condition / survival / intermediate enabler engines
             if g in ("[Crafting] Coal", "[Crafting] Oil"):
                 has_scaling_recipe = True
                 fuel_bonus = 2.4 * grade * (1.35 if (snap.prestige >= 8 or bprof["wood_scarce"]) else 1.0)
@@ -272,10 +299,28 @@ def evaluate_blueprints(
             elif g == "[Packs] Pack of Provisions":
                 has_scaling_recipe = True
                 synergy += 1.4 * grade * (1.30 if snap.prestige >= 10 else 1.0)
+            elif g == "[Crafting] Flour":
+                has_scaling_recipe = True
+                wants_flour_food = any(n in species_needs for n in ("Biscuits", "Pie"))
+                synergy += (1.6 if wants_flour_food else 0.7) * grade
+                if wants_flour_food:
+                    reasons.append(f"烘焙链关键前置 {grade}星 {db.t(g)}")
+            elif g in ("[Vessel] Barrels", "[Vessel] Pottery", "[Vessel] Waterskin"):
+                has_scaling_recipe = True
+                wants_vessel_good = any(n in species_needs for n in ("Pickled Goods", "Luxury", "Leisure", "Leasiure"))
+                synergy += (1.2 if wants_vessel_good else 0.5) * grade
+            elif g in ("[Metal] Copper Bar", "[Metal] Crystalized Dew"):
+                has_scaling_recipe = True
+                synergy += 1.4 * grade
+                reasons.append(f"金属/工具链前置 {grade}星 {db.t(g)}")
+            elif gcat == "FoodRaw" or g.startswith("[Food Raw] "):
+                has_scaling_recipe = True
+                synergy += 1.5 + (0.6 if g in ("[Food Raw] Mushrooms", "[Food Raw] Herbs", "[Food Raw] Meat", "[Food Raw] Eggs") else 0.0)
+                reasons.append(f"稳定自产食物来源 {db.t(g)}")
             elif (
-                gcat in ("Needs", "Tools", "Metal", "Vessel")
-                or g.startswith(("[Needs]", "[Tools]", "[Metal]", "[Vessel]", "[Packs]"))
-                or g in ("[Crafting] Flour", "[Crafting] Dye")
+                gcat in ("Needs", "Consumable Items", "Tools", "Metal", "Vessel", "MatProcessed", "Building Materials", "Crafting", "Raw")
+                or g.startswith(("[Needs]", "[Tools]", "[Metal]", "[Vessel]", "[Packs]", "[Crafting]"))
+                or g in ("[Mat Processed] Pipe", "[Mat Processed] Pipes", "[Mat Raw] Clay", "[Mat Raw] Reeds", "[Mat Raw] Resin", "[Mat Raw] Leather")
             ):
                 has_scaling_recipe = True
 
@@ -301,13 +346,25 @@ def evaluate_blueprints(
                 synergy -= no_scale_pen
                 reasons.append("⚠️ 仅产基础建材（无食物/燃料/工具/服务赢点），后期易闲置")
 
-        # 3. Institutions
+        # 3. Institutions (needs coverage + passive effect valuation)
         if btype == "Institution":
             prov = binfo.get("providedNeeds") or []
             matched_pop = sum(species_needs.get(n, 0) for n in prov)
             inst_score = 4.0 + matched_pop * 0.8 + (3.0 if rep_left <= 6 else 0.0)
             if "need_resolve" in quest_tags:
                 inst_score += 2.5
+            clean_b = re.sub(r"^(?:Flawless|Haunted|Hallowed|Purified|Purged|Holy)\s+", "", bname)
+            p_info = _INSTITUTION_PASSIVE_BONUS.get(clean_b)
+            if p_info:
+                p_val, p_desc = p_info
+                if clean_b == "Guild House" and (arch["primary"]["id"] == "trade_engine" or sctx["amber_stock"] >= 15):
+                    p_val += 2.0
+                elif clean_b == "Temple" and snap.prestige >= 10:
+                    p_val += 2.0
+                elif clean_b == "Monastery" and snap.hostility.level >= 2:
+                    p_val += 1.5
+                inst_score += p_val
+                reasons.append(f"✨ 被动特效：{p_desc}")
             synergy += inst_score
             reasons.append(f"服务建筑满足 {', '.join(db.t(n) for n in prov)}（覆盖 {matched_pop} 人次）")
 
@@ -321,14 +378,20 @@ def evaluate_blueprints(
                 synergy -= 3.5
                 reasons.append("当前已探索区暂无对应资源点（偏赌博）")
         elif btype == "Farm":
-            synergy += 4.5 if snap.biome in ("Royal Woodlands", "Coral Forest") else 2.5
+            if bprof["no_fertile_soil"]:
+                synergy -= 12.0
+                reasons.append("⚠️ 当前生态无沃土（如沼泽地），农场几乎无法建造！")
+            else:
+                synergy += 4.5 if snap.biome in ("Royal Woodlands", "Coral Forest", "Forest", "Bamboo Flats", "Poro Biome") else 2.5
 
         # 4b. Archetype alignment bonus
         any_need_match = any(
             any(db.get_need(nid).get("referenceGood") == rec.get("producedGood") for nid in species_needs)
             for rec in recipes
         ) or (btype == "Institution" and any(n in species_needs for n in (binfo.get("providedNeeds") or [])))
-        arch_b, arch_msg = _archetype_building_bonus(bname, btype, recipes, arch, any_need_match)
+        arch_b, arch_msg = _archetype_building_bonus(
+            bname, btype, recipes, arch, any_need_match, no_fertile_soil=bprof["no_fertile_soil"],
+        )
         if arch_b > 0:
             synergy += arch_b
             reasons.append(arch_msg)
@@ -347,10 +410,12 @@ def evaluate_blueprints(
                 cost_parts.append(f"{db.t(g).split(' ')[0]}×{req_amt}")
         year_urgency = 1.35 if snap.year <= 2 else (1.05 if snap.year <= 4 else 0.75)
         cost_pen = min(9.5, total_cost_w * 0.24 * year_urgency + missing_cost_w * 0.22 * year_urgency)
+        if btype == "Institution" and (snap.year >= 3 or rep_left <= 8.0):
+            cost_pen *= 0.72
         if total_cost_w >= 9.0:
             reasons.append(f"建造成本高（{'+'.join(cost_parts[:3])}，成本惩罚 -{cost_pen:.1f}）")
 
-        total_score = round(lp_delta * 1.4 + synergy - cost_pen, 2)
+        total_score = round(lp_pts + synergy - cost_pen, 2)
         if not reasons:
             reasons.append(f"{db.t(bname)} ({btype})")
 
@@ -373,7 +438,8 @@ def evaluate_blueprints(
     arch_picks, arch_summary = _annotate_archetype_recommendations(
         scored_options,
         lambda o, aid: o["_base_no_arch"] + _archetype_building_bonus(
-            o["id"], o["_btype"], o["_recipes"], {"primary": {"id": aid, "name": aid}}, o["_need_match"]
+            o["id"], o["_btype"], o["_recipes"], {"primary": {"id": aid, "name": aid}}, o["_need_match"],
+            no_fertile_soil=bprof["no_fertile_soil"],
         )[0],
     )
     for o in scored_options:
@@ -382,13 +448,16 @@ def evaluate_blueprints(
 
     best = scored_options[0]
 
-    # Reroll EV check
+    # Reroll EV check (use remaining free rerolls OR amber cost = (10 at P4+ else 5) + 5 * rerolls_used)
     reroll_note = ""
-    if bp.rerolls_left > 0:
-        amber = snap.goods.get("[Valuable] Amber", 0)
-        can_afford = (snap.prestige < 4) or (amber >= 10)
-        if best["score"] < 4.5 and can_afford:
-            reroll_note = f"当前最优得分偏低 ({best['score']})，且有 {bp.rerolls_left} 次重随机会，可考虑重随！"
+    amber = snap.goods.get("[Valuable] Amber", 0)
+    reroll_cost = (10 if snap.prestige >= 4 else 5) + 5 * bp.rerolls_used
+    can_reroll = (bp.rerolls_left > 0) or (amber >= reroll_cost)
+    if best["score"] < 4.5 and can_reroll:
+        if bp.rerolls_left > 0:
+            reroll_note = f"当前最优得分偏低 ({best['score']})，且有 {bp.rerolls_left} 次免费重随机会，可考虑重随！"
+        else:
+            reroll_note = f"当前最优得分偏低 ({best['score']})，重随需 {reroll_cost} 琥珀（当前 {amber}），可考虑重随！"
 
     wait_note = ""
     if is_early and best["score"] < 12.0:
@@ -430,12 +499,12 @@ _CORNERSTONE_COMBO_FAMILIES: list[tuple[str, tuple[str, ...], float]] = [
 
 _CAMP_GATHER_GOODS: list[tuple[tuple[str, ...], set[str]]] = [
     (("stonecutter", "石匠"), {"[Mat Raw] Stone", "[Mat Raw] Clay", "[Crafting] Sea Marrow"}),
-    (("harvester", "收割者", "收割营地"), {"[Mat Raw] Plant Fiber", "[Mat Raw] Reeds"}),
+    (("harvester", "收割者", "收割营地"), {"[Mat Raw] Plant Fiber", "[Mat Raw] Plant Fibre", "[Mat Raw] Reeds"}),
     (("herbalist", "草药医生", "草药营地"), {"[Food Raw] Herbs", "[Food Raw] Mushrooms", "[Food Raw] Berries"}),
     (("forager", "觅食者", "觅食营地"), {"[Food Raw] Grain", "[Food Raw] Roots", "[Food Raw] Vegetables"}),
     (("trapper", "捕兽者", "设阱"), {"[Food Raw] Meat", "[Food Raw] Eggs", "[Food Raw] Insects"}),
     (("fishing", "fisher", "捕鱼", "渔夫", "渔网"), {"[Food Raw] Fish", "[Mat Raw] Algae", "[Mat Raw] Scales"}),
-    (("mine", "miner", "矿井", "矿工", "矿车"), {"[Metal] Copper Ore", "[Crafting] Coal", "[Mat Raw] Salt"}),
+    (("mine", "miner", "矿井", "矿工", "矿车"), {"[Metal] Copper Ore", "[Crafting] Coal", "[Mat Raw] Salt", "[Crafting] Salt"}),
 ]
 
 _GOOD_ZH_ALIASES: dict[str, tuple[str, ...]] = {
@@ -443,10 +512,12 @@ _GOOD_ZH_ALIASES: dict[str, tuple[str, ...]] = {
     "[Mat Raw] Stone": ("石头", "石材"),
     "[Mat Raw] Reeds": ("芦苇",),
     "[Mat Raw] Plant Fiber": ("植物纤维", "亚麻"),
+    "[Mat Raw] Plant Fibre": ("植物纤维", "亚麻"),
     "[Mat Raw] Algae": ("水藻",),
     "[Mat Raw] Scales": ("鳞片",),
     "[Mat Raw] Leather": ("皮革",),
     "[Mat Raw] Salt": ("盐",),
+    "[Crafting] Salt": ("盐",),
     "[Food Raw] Herbs": ("草药", "香草"),
     "[Food Raw] Berries": ("浆果", "露莓"),
     "[Food Raw] Mushrooms": ("蘑菇",),
@@ -463,8 +534,8 @@ _GOOD_ZH_ALIASES: dict[str, tuple[str, ...]] = {
 }
 
 _RAW_RESOURCE_GOODS: set[str] = {
-    "[Mat Raw] Clay", "[Mat Raw] Stone", "[Mat Raw] Reeds", "[Mat Raw] Plant Fiber",
-    "[Mat Raw] Algae", "[Mat Raw] Scales", "[Mat Raw] Leather", "[Mat Raw] Salt",
+    "[Mat Raw] Clay", "[Mat Raw] Stone", "[Mat Raw] Reeds", "[Mat Raw] Plant Fiber", "[Mat Raw] Plant Fibre",
+    "[Mat Raw] Algae", "[Mat Raw] Scales", "[Mat Raw] Leather", "[Mat Raw] Salt", "[Crafting] Salt",
     "[Food Raw] Herbs", "[Food Raw] Berries", "[Food Raw] Mushrooms", "[Food Raw] Grain",
     "[Food Raw] Roots", "[Food Raw] Vegetables", "[Food Raw] Meat", "[Food Raw] Eggs",
     "[Food Raw] Insects", "[Food Raw] Fish", "[Metal] Copper Ore", "[Crafting] Coal",
@@ -473,25 +544,91 @@ _RAW_RESOURCE_GOODS: set[str] = {
 
 _FERTILE_FARMABLE_GOODS: set[str] = {
     "[Food Raw] Grain", "[Food Raw] Vegetables", "[Food Raw] Herbs",
-    "[Food Raw] Berries", "[Food Raw] Mushrooms", "[Mat Raw] Plant Fiber",
+    "[Food Raw] Berries", "[Food Raw] Mushrooms", "[Mat Raw] Plant Fiber", "[Mat Raw] Plant Fibre",
     "[Mat Raw] Reeds",
 }
 
+_SPRITE_TAG_RE = re.compile(r"<sprite\b[^>]*>", re.IGNORECASE)
+_CONTRAST_SPLIT_RE = re.compile(
+    r"(?:[，,。.;；]\s*但|但是|不过|然而|同时会|代价是|选择此基石后会|捡起这块基石后会|选择后|但从|\bbut\b|\bhowever\b|\balthough\b|\bexcept\b)",
+    re.IGNORECASE,
+)
 
-def _find_goods_in_text(text_low: str, db: GameDB) -> list[str]:
-    """Find referenced game goods via English/Chinese names or aliases."""
+_CURATED_P20_META_BONUSES: list[tuple[tuple[str, ...], float, str]] = [
+    (("rebellious spirit", "反叛精神"), 9.5, "👑 P20神级基石：每点急躁提升全局满意度，高难度翻盘核心"),
+    (("mist piercers", "迷雾穿刺"), 8.5, "👑 P20神级基石：透视未开空地内容，彻底规避空地盲开风险"),
+    (("improvised tools", "临时工具"), 5.5, "高价值开箱/事件工具补给基石"),
+    (("exploration expedition", "探索远征"), 5.5, "开地与事件联动加速基石"),
+    (("frequent caravans", "频繁商队"), 5.0, "加速流民与补给循环"),
+]
+
+_NEED_PERK_TOKENS: list[tuple[tuple[str, ...], tuple[str, ...]]] = [
+    (("brawling", "bloodthirst", "斗殴", "嗜血"), ("Brawling", "Bloodthirst")),
+    (("leisure", "leasiure", "休闲", "麦芽酒", "酒馆"), ("Leisure", "Leasiure")),
+    (("religion", "宗教", "焚香"), ("Religion",)),
+    (("education", "教育", "卷轴"), ("Education",)),
+    (("luxury", "奢华", "葡萄酒"), ("Luxury",)),
+    (("treatment", "cleanliness", "治疗", "清洁", "茶"), ("Treatment",)),
+    (("biscuits", "饼干"), ("Biscuits",)),
+    (("jerky", "肉干"), ("Jerky",)),
+    (("porridge", "粥"), ("Porridge",)),
+    (("paste", "糊糊"), ("Paste",)),
+    (("skewers", "skewer", "烤肉串"), ("Skewers", "Skewer")),
+    (("pie", "馅饼"), ("Pie",)),
+    (("pickled", "腌制"), ("Pickled Goods",)),
+    (("boots", "靴子"), ("Boots",)),
+    (("coats", "clothes", "外套", "衣物"), ("Coats", "Clothes")),
+]
+
+
+def _split_effect_clauses(text_low: str, is_pos: bool) -> tuple[str, str]:
+    """Strip sprite markup and separate positive clause from penalty/drawback clause."""
+    clean = _SPRITE_TAG_RE.sub(" ", text_low)
+    clean = re.sub(r"\s+", " ", clean).strip()
+    if not is_pos and any(w in clean for w in ("禁用", "disabled", "cannot", "无法", "降低", "减少", "失去", "lose", "penalty", "惩罚")):
+        # Pure negative / map-modifier penalty effect: isolate positive heuristics
+        if not any(w in clean for w in ("获得", "增加", "提升", "减少敌意", "敌意降低", "gain", "increase", "reputation", "声望")):
+            return "", clean
+    m = _CONTRAST_SPLIT_RE.search(clean)
+    if not m:
+        return clean, ""
+    return clean[:m.start()].strip(), clean[m.start():].strip()
+
+
+def _extract_effect_magnitude(pos_text: str, effect_id: str) -> float:
+    """Extract calibrated magnitude tie-break (0.0..4.5) so stronger tiers outscore weaker tiers."""
+    nums = [abs(int(n)) for n in re.findall(r"[+-]?\s*(\d+)\s*%?", f"{effect_id} {pos_text}")]
+    if not nums:
+        return 0.0
+    top = max(nums)
+    if "%" in pos_text or any(n >= 20 for n in nums):
+        return min(4.5, top / 35.0)
+    return min(4.0, top * 0.5)
+
+
+def _find_goods_in_text(text_low: str, db: GameDB, raw_text: str = "") -> list[str]:
+    """Find referenced game goods via English/Chinese names or aliases (avoiding false '工具' camp titles)."""
     found: list[str] = []
+    clean_low = _SPRITE_TAG_RE.sub(" ", text_low)
+    raw_low = raw_text.lower()
     for gid, gm in db.all_goods().items():
         clean_en = re.sub(r"^\[[^\]]+\]\s*", "", str(gm.get("en", ""))).lower()
-        if clean_en and len(clean_en) > 3 and re.search(rf"\b{re.escape(clean_en)}\b", text_low):
+        if clean_en and len(clean_en) > 3 and re.search(rf"\b{re.escape(clean_en)}\b", clean_low):
             found.append(gid)
             continue
         zh = str(gm.get("zh", "") or gm.get("displayName", "")).lower()
-        if zh and len(zh) >= 2 and zh in text_low:
+        if gid == "[Tools] Simple Tools":
+            if "[tools]" in raw_low or "simple tools" in clean_low or (
+                "工具" in clean_low
+                and not any(bad in clean_low for bad in ("伐木工的工具", "强化工具", "采集工具", "挖矿工具", "营地中的物品产量"))
+            ):
+                found.append(gid)
+            continue
+        if zh and len(zh) >= 2 and zh in clean_low:
             found.append(gid)
             continue
         aliases = _GOOD_ZH_ALIASES.get(gid, ())
-        if any((len(a) >= 2 and a in text_low) for a in aliases):
+        if any((len(a) >= 2 and a in clean_low) for a in aliases):
             found.append(gid)
     return found
 
@@ -649,7 +786,7 @@ def _score_effect_value(
     if sctx["rep_left"] <= 2.5 and not sctx["is_sealed"]:
         years_rem = min(years_rem, 2.0)
 
-    text = " ".join([
+    raw_text = " ".join([
         effect_id,
         str(eff.get("en", "")),
         str(eff.get("desc_en", "")),
@@ -658,6 +795,9 @@ def _score_effect_value(
         str(det.get("displayName", "")),
         str(det.get("description", "")),
     ]).lower()
+    is_pos = bool(det.get("isPositive", True))
+    pos_text, neg_text = _split_effect_clauses(raw_text, is_pos)
+    text = pos_text  # run positive heuristics ONLY on positive clause!
 
     score = 5.0
     reasons: list[str] = []
@@ -668,14 +808,42 @@ def _score_effect_value(
     elif rarity == "epic":
         score += 1.0
 
-    # 1. Difficulty, Hostility, Blight & Wood/Fuel Relief
+    for m_toks, m_val, m_reason in _CURATED_P20_META_BONUSES:
+        if any(tok in raw_text for tok in m_toks):
+            score += m_val
+            reasons.append(m_reason)
+            break
+
+    # 0. Downside / Trade-Block / Wipeout Penalties (evaluated on neg_text / raw_text)
+    if neg_text or not is_pos:
+        chk_neg = neg_text or raw_text
+        if any(w in chk_neg for w in ("商人和贸易路线被禁用", "traders and trade routes are disabled", "trade disabled", "禁用贸易")):
+            score -= 14.0
+            reasons.append("⚠️ 禁用商人或贸易路线，严重损害P20经济")
+        if any(w in chk_neg for w in ("失去所有储存的燃料", "lose all stored fuel")):
+            fuel_sec = fuel_runway_seconds(snap, db)
+            fpen = 6.5 if (snap.season == 2 or fuel_sec > 360.0) else 2.5
+            score -= fpen
+            reasons.append("⚠️ 选择后会清空所有库存燃料，风暴前高危")
+        if any(w in chk_neg for w in ("失去所有储存的食物", "lose all stored food")):
+            food_sec = food_runway_seconds(snap, db)
+            fdpen = 7.0 if food_sec > 360.0 else 3.0
+            score -= fdpen
+            reasons.append("⚠️ 选择后会清空所有库存食物，谨防饥荒")
+        if any(w in chk_neg for w in ("满意度.*减少", "满意度降低", "resolve is decreased", "resolve penalty", "下降的速度会加快")):
+            score -= 2.5
+            reasons.append("⚠️ 附带满意度负面代价")
+        if any(w in chk_neg for w in ("速度降低", "速度减少", "slower")):
+            score -= 1.8
+
+    # 1. Difficulty, Hostility, Impatience, Blight & Wood/Fuel Relief
     h_delta = int(det.get("hostilityDelta", 0) or 0)
     has_hostility_kw = "hostility" in text or "敌意" in text
     is_host_red = h_delta < 0 or (
         has_hostility_kw
         and (
-            bool(re.search(r"-\s*\d+", text))
-            or any(w in text for w in ("reduc", "lower", "less", "decreas", "slower", "stop", "敌意降低", "降低敌意", "减少敌意", "降低", "减少", "减缓"))
+            bool(re.search(r"-\s*\d+|‑\s*\d+", text))
+            or any(w in text for w in ("reduc", "lower", "less", "decreas", "slower", "stop", "敌意降低", "降低敌意", "减少敌意", "敌意减少", "降低", "减少", "减缓"))
         )
         and not re.search(r"\+\s*\d+\s*hostility", text)
     )
@@ -683,12 +851,20 @@ def _score_effect_value(
     if is_host_red:
         mult = max(1.0, snap.hostility.multiplier)
         urg_b = 3.0 if sctx["is_storm_or_high_hostility"] else 0.0
-        score += 13.0 + 3.5 * mult + urg_b
+        mag_b = _extract_effect_magnitude(text, effect_id) * 0.5
+        score += 13.0 + 3.5 * mult + urg_b + mag_b
         reasons.append("降敌意核心效果：高难度生存与冲刺神器")
     elif is_host_inc:
         pen = 6.5 if sctx["is_storm_or_high_hostility"] else 4.0
         score -= pen
         reasons.append("⚠️ 附带增加敌意副作用")
+
+    # Impatience immunity / slowdown (Hidden From The Queen, Dark Secret, etc.)
+    if any(w in text for w in ("hidden from the queen", "no impatience", "impatience doesn't grow", "impatience grows", "急躁值不会增长", "没有急躁值惩罚", "急躁值降低", "急躁值增长")):
+        if any(w in text for w in ("no ", "doesn't", "不会", "没有", "slower", "减缓", "降低", "-0.")):
+            imp_b = 16.5 if snap.prestige >= 14 else 12.5
+            score += imp_b
+            reasons.append("👑 高威望保命核心：免疫或大幅减缓女王急躁值惩罚")
 
     b_delta = int(det.get("blightRateDelta", 0) or 0)
     if any(w in text for w in ("blight", "cyst", "purging fire", "腐化", "囊肿", "净化之火")) and b_delta <= 0:
@@ -700,7 +876,7 @@ def _score_effect_value(
         score -= 5.0 if sctx["blight_active"] else 2.5
         reasons.append("⚠️ 会加快疫腐囊肿积累")
 
-    # 2. Species Presence / Absence / Resolve Gap / Favoring
+    # 2. Species Presence / Absence / Resolve Gap / Need Coverage
     matched_races = _match_races_in_text(text, str(det.get("targetRace", "")))
     active_matched = [r for r in matched_races if r in sctx["active_species"]]
     absent_matched = [r for r in matched_races if r in sctx["absent_species"]]
@@ -723,17 +899,30 @@ def _score_effect_value(
             sp_bonus += 1.5
         score += sp_bonus
 
-    # Global Resolve / Direct Reputation
+    # Check need-specific perks against active species' needs (skip if no active race wants that need!)
+    active_race_needs: set[str] = set()
+    for rname in sctx["active_species"]:
+        active_race_needs.update(db.get_race(rname).get("needs") or [])
+    need_mismatch = False
+    if text and any(w in text for w in ("满足", "需求", "resolve", "满意度", "need", "service")):
+        for toks, nid_opts in _NEED_PERK_TOKENS:
+            if any((re.search(rf"\b{t}\b", text) if t.isascii() else t in text) for t in toks):
+                if not any(nid in active_race_needs for nid in nid_opts):
+                    need_mismatch = True
+                    score -= 7.5
+                    reasons.append("⚠️ 在场物种均无此消费需求，难以转化满意度")
+                    break
+
+    # Global Resolve / Direct Reputation (only on positive clause)
     res_delta = int(det.get("resolveDelta", 0) or 0)
     race_res_delta = int(det.get("raceResolveDelta", 0) or 0)
-    is_pos = det.get("isPositive", True)
-    if (res_delta > 0 or race_res_delta > 0 or (is_pos and any(w in text for w in ("resolve", "reputation", "声望", "满意度")))) and not (absent_matched and not active_matched):
+    if (res_delta > 0 or race_res_delta > 0 or (bool(text) and any(w in text for w in ("resolve", "reputation", "声望", "满意度")))) and not (absent_matched and not active_matched) and not need_mismatch:
         rep_boost = 11.5 if ("reputation" in text or "声望" in text) else 9.5
         if sctx["close_to_rep_species"] or sctx["low_resolve_species"]:
             rep_boost += 2.5
         if sctx["is_sealed"] and ("reputation" in text or "声望" in text):
             rep_boost += 1.5
-        score += rep_boost
+        score += rep_boost + _extract_effect_magnitude(text, effect_id) * 0.35
         reasons.append("直接加速声望获取或全村满意度")
     elif res_delta < 0 or race_res_delta < 0:
         score -= 4.5
@@ -746,11 +935,12 @@ def _score_effect_value(
     fit_cat = map_fit["category"]
 
     if fit_cat == "camp_or_farm":
+        mag_cf = _extract_effect_magnitude(text, effect_id) * 0.25
         if fit_status == "confirmed_on_map":
-            score += 5.5
+            score += 5.5 + mag_cf
             reasons.append("匹配当前已发现资源/已建农场或渔矿，立即生效")
         elif fit_status == "biome_possible":
-            score += 3.0 if snap.year <= 3 else 1.5
+            score += (3.0 if snap.year <= 3 else 1.5) + mag_cf
             reasons.append("契合本群落可刷出资源，后续开空地或建农场可吃满")
         elif fit_status == "dead_map_mismatch":
             tgt_txt = "、".join(db.t(g).split(" ")[0] for g in (map_fit.get("targets") or [])[:3]) or "耕地/对应矿点"
@@ -762,14 +952,15 @@ def _score_effect_value(
     elif fit_cat == "raw_good_bonus":
         tgt_txt = "、".join(db.t(g).split(" ")[0] for g in (map_fit.get("targets") or [])[:2])
         src_txt = "、".join(db.t(g).split(" ")[0] for g in (map_fit.get("byproduct_sources") or [])[:2]) or "资源点"
+        mag_rg = _extract_effect_magnitude(text, effect_id) * 0.25
         if fit_status == "confirmed_on_map":
-            score += 4.5
+            score += 4.5 + mag_rg
             reasons.append(f"🎯 本图已确认有 {tgt_txt} 产出/矿点，加成收益实在")
         elif fit_status == "byproduct_confirmed":
-            score += 3.0
+            score += 3.0 + mag_rg * 0.5
             reasons.append(f"🌿 已发现资源点副产品（{src_txt}）可掉落 {tgt_txt}，具备协同收益")
         elif fit_status == "biome_possible":
-            score += 2.5 if snap.year <= 3 else 1.0
+            score += (2.5 if snap.year <= 3 else 1.0) + mag_rg
             reasons.append(f"本群落可刷新 {tgt_txt}（当前已开区尚未直接见到）")
         elif fit_status == "biome_byproduct":
             score += 1.8 if snap.year <= 3 else 0.8
@@ -795,19 +986,20 @@ def _score_effect_value(
 
     role = str(det.get("effectRole") or eff.get("effectRole") or "")
     is_global_or_logistics_speed = role == "global_speed" or (
-        fit_status != "dead_map_mismatch"
+        bool(text)
+        and fit_status != "dead_map_mismatch"
         and fit_cat not in ("camp_or_farm", "raw_good_bonus")
         and any(
             w in text
             for w in (
                 "fuel", "burn", "woodcutter", "global", "all workers", "all production",
                 "hauler", "villager speed", "villagers move", "scout", "trade route", "trader",
-                "燃料", "伐木", "全部生产", "总体生产", "搬运", "移动速度", "侦察", "商路", "商人到达",
+                "燃料", "伐木", "全部生产", "总体生产", "搬运", "移动速度", "侦察", "商路", "商人",
             )
         )
     )
     if is_global_or_logistics_speed:
-        w_bonus = 6.5 + (3.0 if (bprof["wood_scarce"] or snap.prestige >= 8) else 0.0)
+        w_bonus = 6.5 + (3.0 if (bprof["wood_scarce"] or snap.prestige >= 8) else 0.0) + _extract_effect_magnitude(text, effect_id) * 0.45
         score += w_bonus
         reasons.append("全局效率或燃料续航增益")
 
@@ -820,9 +1012,9 @@ def _score_effect_value(
             score += 1.5
 
     # 5. Goods / Supply Chain / Orders & Seal Good Demand (skip loop for dead map-dependent raw bonuses)
-    if fit_status != "dead_map_mismatch":
+    if fit_status != "dead_map_mismatch" and text:
         matched_goods = 0
-        for gid in _find_goods_in_text(text, db):
+        for gid in _find_goods_in_text(text, db, raw_text=raw_text):
             if gid == "[Valuable] Amber":
                 continue
             sp_w = min(6.0, shadow.get(gid, 0.5) * 0.2)
@@ -846,8 +1038,8 @@ def _score_effect_value(
     if fit_status == "dead_map_mismatch" and not is_host_red and res_delta <= 0 and race_res_delta <= 0 and "reputation" not in text and "声望" not in text:
         score = min(score, 1.0)
 
-    # 6. Trade / P9-P10 Economy
-    if any(w in text for w in ("amber", "trade", "trader", "route", "琥珀", "贸易", "商人", "商路")):
+    # 6. Trade / P9-P10 Economy (strictly positive clause only)
+    if text and any(w in text for w in ("amber", "trade", "trader", "route", "琥珀", "贸易", "商人", "商路")):
         p9_bonus = 2.5 if snap.prestige >= 9 else 0.0
         score += 7.0 + years_rem * 0.7 + p9_bonus
         if "trade_route" in sctx["quest_action_tags"] or "trade" in sctx["seal_stage_text"]:
@@ -864,7 +1056,7 @@ def _score_effect_value(
 
     # 8. Active Cornerstone Combo Synergy
     active_cs = sctx["active_cs_text"]
-    if active_cs:
+    if active_cs and text:
         combo_hits = 0
         for fname, kws, cbonus in _CORNERSTONE_COMBO_FAMILIES:
             if any(k in text for k in kws) and any(k in active_cs for k in kws):
@@ -1210,7 +1402,22 @@ def evaluate_orders(
 
     for o in ready_orders:
         trap = imp_info["impatience_hostility_trap"] and (snap.season == 2 or (snap.season == 1 and snap.time_till_next_season <= 30.0))
-        status = "⚠️ 先别交！风暴期/前夕交指令降焦躁会触发敌意升级" if trap else "✅ 可立即交付（+1 声望）"
+        hold_meta = (
+            not trap
+            and sctx["rep_left"] > 1.5
+            and snap.reputation >= 5.0
+            and 1.5 <= snap.impatience < float(snap.impatience_limit) * 0.65
+            and (snap.season == 2 or snap.hostility.level >= 2)
+        )
+        if trap:
+            status = "⚠️ 先别交！风暴期/前夕交指令降焦躁会触发敌意升级"
+            o_score = 5.0
+        elif hold_meta:
+            status = "⏳ 可暂缓交付：保留焦躁值压低森林敌意，待雨季或冲刺收尾再集中交单"
+            o_score = 14.0
+        else:
+            status = "✅ 可立即交付（+1 声望）"
+            o_score = 32.0
         rew_names = [
             str(rd.get("displayName") or db.t(str(rd.get("id") or "")))
             for rd in (o.reward_details or [])
@@ -1220,11 +1427,13 @@ def evaluate_orders(
             "id": o.model,
             "label": olabel,
             "type": "ready",
-            "score": 5.0 if trap else 32.0,
+            "score": o_score,
             "reasons": [status, f"奖励: {', '.join(rew_names) or '声望 +1'}"],
         })
         if trap:
             summary_parts.append(f"暂停交付 {olabel}（防降焦躁跳敌意）")
+        elif hold_meta:
+            summary_parts.append(f"可暂存 {olabel}（控焦躁压敌意）")
         else:
             summary_parts.append(f"立即交付 {olabel}")
 
@@ -1298,7 +1507,7 @@ _CONSTRUCTIBLE_TYPES = {
 }
 _CAMP_BUILDING_GOODS: dict[str, set[str]] = {
     "Stonecutter's Camp": {"[Mat Raw] Stone", "[Mat Raw] Clay", "[Crafting] Sea Marrow"},
-    "Harvester Camp": {"[Mat Raw] Plant Fiber", "[Mat Raw] Reeds"},
+    "Harvester Camp": {"[Mat Raw] Plant Fiber", "[Mat Raw] Plant Fibre", "[Mat Raw] Reeds"},
     "Primitive Herbalist's Camp": {"[Food Raw] Herbs", "[Food Raw] Mushrooms", "[Food Raw] Berries"},
     "Herbalist's Camp": {"[Food Raw] Herbs", "[Food Raw] Mushrooms", "[Food Raw] Berries"},
     "Primitive Forager's Camp": {"[Food Raw] Grain", "[Food Raw] Roots", "[Food Raw] Vegetables"},
@@ -1307,7 +1516,7 @@ _CAMP_BUILDING_GOODS: dict[str, set[str]] = {
     "Trapper's Camp": {"[Food Raw] Meat", "[Food Raw] Eggs", "[Food Raw] Insects"},
     "Primitive Fishing Hut": {"[Food Raw] Fish", "[Mat Raw] Algae", "[Mat Raw] Scales"},
     "Fishing Hut": {"[Food Raw] Fish", "[Mat Raw] Algae", "[Mat Raw] Scales"},
-    "Mine": {"[Metal] Copper Ore", "[Crafting] Coal", "[Mat Raw] Salt"},
+    "Mine": {"[Metal] Copper Ore", "[Crafting] Coal", "[Mat Raw] Salt", "[Crafting] Salt"},
 }
 
 
@@ -1404,13 +1613,14 @@ def evaluate_construction(
             base_score += 8.0
             reasons.append("初期制作补给品与货包开启商路收益")
 
-        # LP counterfactual delta (skip expensive LP call for pure service/utility/post buildings)
+        # LP counterfactual delta (calibrated to exclude artificial -500 emergency slack explosion)
         if btype in ("Workshop", "Farm", "Mine", "RainCatcher", "Camp", "GathererHut", "FishingHut"):
             cf = evaluate_candidate_building(snap, db, bname, lp_base)
-            lp_d = float(cf.get("delta_obj", 0.0))
-            if lp_d > 0.4:
-                base_score += lp_d * 1.35
-                reasons.append(f"LP 预计提升产线净价值 +{lp_d:.1f}")
+            raw_econ = float(cf.get("delta_econ_obj", cf.get("delta_obj", 0.0)))
+            lp_pts = max(0.0, min(16.0, raw_econ * 1.35)) + min(8.0, float(cf.get("food_relief", 0.0)) * 55.0) + min(6.0, float(cf.get("fuel_relief", 0.0)) * 50.0)
+            if lp_pts > 0.5:
+                base_score += lp_pts
+                reasons.append(f"LP 预计提升产线净价值 +{lp_pts:.1f}")
 
         # Recipe synergy: species needs, active quests, tools/fuel/packs
         any_need_match = False
@@ -1533,41 +1743,52 @@ def evaluate_newcomers(
     t_min = int(arch["target_pop_min"])
     t_max = int(arch["target_pop_max"])
     pop = snap.total_population
+    idle_total = sum(sp.idle for sp in snap.species.values())
     food_sec = food_runway_seconds(snap, db)
     shadow = lp_base.get("shadow_prices", {})
     labor_val = max(2.5, float(lp_base.get("labor_shadow_value", 3.5)))
     h_mult = max(1.0, snap.hostility.multiplier)
+    bricks_stone = snap.goods.get("[Mat Processed] Bricks", 0) + snap.goods.get("[Mat Raw] Stone", 0)
+    has_frog_house = any("Frog House" in b.model for b in snap.buildings) or ("Frog House" in snap.unlocked_buildings)
+    idle_scale = 0.45 if idle_total >= 4 else (0.75 if idle_total >= 2 else 1.0)
     scored: list[dict[str, Any]] = []
 
     for grp in snap.newcomers:
         tot_ppl = sum(grp.races.values())
         synergy = 0.0
+        spec_notes: list[str] = []
         for rname, cnt in grp.races.items():
             sp = snap.species.get(rname)
             if sp and sp.population > 0:
                 synergy += cnt * 1.6  # reinforces existing species instead of diluting needs
             else:
-                synergy += cnt * 0.7
+                synergy += cnt * 0.5
+                if rname == "Frog" and not has_frog_house and bricks_stone < 6:
+                    synergy -= 3.5
+                    spec_notes.append("⚠️ 蛙族无法住庇护所且当前缺砖石")
+                if rname == "Bat" and snap.hostility.level >= 2 and snap.year <= 3:
+                    synergy -= 1.8
+                    spec_notes.append("⚠️ 蝙蝠不可偏袒，高敌意期需注意稳满意度")
         goods_val = sum(amt * min(2.5, max(0.3, shadow.get(g, 0.4) * 0.25)) for g, amt in grp.goods.items())
-        # Hearth milestone & archetype expansion bonus so players don't stay stifled at ~16 pop
+        # Hearth milestone & archetype expansion bonus (dampened if many villagers already sit idle)
         milestone_bonus = 0.0
         if pop < 18:
-            milestone_bonus = tot_ppl * 3.6
+            milestone_bonus = tot_ppl * 3.6 * idle_scale
         elif pop < t_min:
-            milestone_bonus = tot_ppl * 2.4
+            milestone_bonus = tot_ppl * 2.4 * idle_scale
         elif pop < t_max:
-            milestone_bonus = tot_ppl * 0.8
+            milestone_bonus = tot_ppl * 0.8 * idle_scale
 
-        host_cost = tot_ppl * 2.0 * h_mult * 0.25
-        upkeep_cost = tot_ppl * (1.0 if snap.prestige >= 7 else 0.55)
-        score = round(tot_ppl * min(5.5, labor_val * 0.9) + synergy + goods_val + milestone_bonus - host_cost - upkeep_cost, 2)
+        host_cost = tot_ppl * 2.0 * h_mult * (0.35 if snap.prestige >= 10 else 0.25)
+        upkeep_cost = tot_ppl * (1.2 if snap.prestige >= 7 else 0.55)
+        score = round(tot_ppl * min(5.5, labor_val * 0.9) * idle_scale + synergy + goods_val + milestone_bonus - host_cost - upkeep_cost, 2)
 
         race_str = " + ".join(f"{db.t(r)}×{c}" for r, c in grp.races.items())
         good_str = ", ".join(f"{db.t(g)}×{a}" for g, a in grp.goods.items())
         grp_reasons = [
             f"人口 +{tot_ppl} → 达 {pop + tot_ppl} 人（目标区间 {t_min}–{t_max}，20+ 人可冲 3 级火塘/副火塘 -40 敌意）",
             f"随行物资: {good_str}（永久敌意 +{int(round(tot_ppl * 2.0 * h_mult))}）" if good_str else f"永久敌意 +{int(round(tot_ppl * 2.0 * h_mult))}",
-        ]
+        ] + spec_notes
         scored.append({
             "id": f"caravan_{grp.index + 1}",
             "label": f"流民团 #{grp.index + 1}: {race_str}",
@@ -1783,7 +2004,7 @@ def _evaluate_trader_buys(
                 reasons = [f"当前有 {unresolved_relics} 个未解决空地事件，常备关键解决物资"]
 
         if ((gname == "[Mat Processed] Parts" and stock < 8)
-                or (gname == "[Mat Processed] Wildfire Essence" and stock < 2)
+                or (gname in ("Hearth Parts", "[Mat Processed] Wildfire Essence") and stock < 2)
                 or (gname in ("[Mat Processed] Planks", "[Mat Processed] Bricks", "[Mat Processed] Fabric") and stock < 10)):
             rec_qty = min(amt, 4 if "Parts" in gname or "Wildfire" in gname else 8)
             val = 9.5 + (2.0 if snap.prestige >= 6 else 0.0)
@@ -2329,7 +2550,7 @@ def _score_seal_option(
     tools = snap.goods.get("[Tools] Simple Tools", 0) + snap.goods.get("[Tools] Infused Tools", 0)
     tablets = snap.goods.get("[Valuable] Ancient Tablet", 0)
     cysts = snap.blight.active_cysts
-    pipes = snap.goods.get("[Mat Processed] Pipes", 0)
+    pipes = snap.goods.get("[Mat Processed] Pipe", 0) or snap.goods.get("[Mat Processed] Pipes", 0)
 
     ratios: list[float] = []
     fease_bonus = 0.0
@@ -2478,20 +2699,32 @@ def evaluate_embarkation(
     if embark is None:
         return None
 
-    # 1. Score caravans
+    bprof = biome_resource_profile(embark.biome, db)
+    good_weight_map = {
+        "Amber": 0.14, "Parts": 0.50, "Coal": 0.10, "Oil": 0.10,
+        "Provisions": 0.12, "Planks": 0.14, "Bricks": 0.14, "Fabric": 0.14,
+        "Pipe": 0.18, "Simple Tools": 0.35, "Wood": 0.04, "Stone": 0.04, "Clay": 0.04,
+    }
+
+    # 1. Score caravans (species synergy with biome + weighted starting goods)
     caravan_scores: list[dict[str, Any]] = []
     for idx, car in enumerate(embark.caravans):
         races = car.get("races") or []
         vils = car.get("villagers") or []
         egoods = car.get("embarkGoods") or []
         pop = len(vils)
-        # Prefer larger starting pop + Amber/Parts/Food + low-decadence species (Harpy/Beaver/Human)
         sc = pop * 3.0 + len(races) * 1.5
         for r in races:
             if r in ("Harpy", "Foxes", "Beaver"):
                 sc += 1.5
+            if r == "Human" and not bprof["no_fertile_soil"]:
+                sc += 1.0
+            if r in ("Lizard", "Foxes") and bprof["no_fertile_soil"]:
+                sc += 1.0
         for g in egoods:
-            sc += float(g.get("amount", 0)) * 0.05
+            gname = re.sub(r"^\[[^\]]+\]\s*", "", str(g.get("name", "")))
+            amt = float(g.get("amount", 0))
+            sc += amt * good_weight_map.get(gname, 0.06)
         caravan_scores.append({
             "id": f"caravan_{idx+1}",
             "label": f"商队 #{idx+1}: {pop}人 ({', '.join(db.t(r) for r in races)})",
@@ -2500,20 +2733,25 @@ def evaluate_embarkation(
         })
     caravan_scores.sort(key=lambda x: -x["score"])
 
-    # 2. Exact 0-1 Knapsack via scipy.optimize.milp for Embarkation Points
+    # 2. Exact 0-1 Knapsack via scipy.optimize.milp for Embarkation Points (biome-aware!)
     knapsack_items: list[dict[str, Any]] = []
+    farm_names = {"Small Farm", "SmallFarm", "Herb Garden", "Plantation", "Grove", "Brineworks", "Homestead"}
     item_meta_values = {
-        "Wood": 3.2,
+        "Wood": 4.2 if bprof["wood_scarce"] else 3.2,
+        "Coal": 4.8 if bprof["wood_scarce"] else 3.4,
+        "Oil": 4.6 if bprof["wood_scarce"] else 3.2,
         "Eggs": 2.4,
         "Roots": 2.4,
-        "Stone": 2.6,
-        "Clay": 2.6,
-        "Amber": 4.5,
-        "Provisions": 4.2,
-        "Parts": 4.0,
+        "Stone": 3.4 if "[Mat Raw] Stone" in bprof["scarce_goods"] else 2.6,
+        "Clay": 3.4 if "[Mat Raw] Clay" in bprof["scarce_goods"] else 2.6,
+        "Amber": 4.8,
+        "Provisions": 4.4,
+        "Parts": 4.2,
         "Small Farm": 7.5,
+        "SmallFarm": 7.5,
         "Herb Garden": 7.0,
         "Plantation": 7.2,
+        "Grove": 6.8,
         "NewRandomVillagers 3": 6.8,
         "Storage (buildable)": 2.5,
         "Temporary Hearth (buildable)": 2.5,
@@ -2523,7 +2761,10 @@ def evaluate_embarkation(
     for b in embark.buildings_options:
         nm = str(b.get("name", ""))
         cost = int(b.get("cost", 3))
-        val = max(2.0, item_meta_values.get(nm, 5.0))
+        if bprof["no_fertile_soil"] and nm in farm_names:
+            val = 0.5  # No fertile soil on Marshlands -> never pick useless farms!
+        else:
+            val = max(2.0, item_meta_values.get(nm, 5.0))
         knapsack_items.append({"name": nm, "label": db.t(nm), "cost": cost, "value": val, "kind": "建筑"})
     for e in embark.effects_options:
         nm = str(e.get("name", ""))

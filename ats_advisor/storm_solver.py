@@ -7,12 +7,76 @@ from ats_advisor.game_db import GameDB
 from ats_advisor.mechanics import (
     active_relic_working_debuffs,
     food_runway_seconds,
+    fuel_runway_seconds,
     hostility_level_info,
+    prestige_modifiers,
     project_species_resolve,
     species_resolve_threshold,
     species_rpm,
 )
-from ats_advisor.models import SettlementSnapshot
+from ats_advisor.models import SettlementSnapshot, SpeciesState
+
+
+def effective_resolve_threshold(
+    race_id: str,
+    sp: SpeciesState,
+    snap: SettlementSnapshot,
+    db: GameDB,
+) -> float:
+    """Prefer live Unity threshold when bridged, otherwise compute exact formula."""
+    if snap.source == "live_bridge" and sp.min_resolve_for_rep > 0:
+        return float(sp.min_resolve_for_rep)
+    return species_resolve_threshold(race_id, sp.reputation_gained, snap.prestige, db)
+
+
+def _recommend_firekeeper(
+    snap: SettlementSnapshot,
+    db: GameDB,
+    best_storm_plan: dict[str, Any] | None,
+    fuel_sec: float,
+) -> dict[str, Any] | None:
+    present = [r for r, sp in snap.species.items() if sp.population > 0]
+    if not present:
+        return None
+
+    min_storm = float((best_storm_plan or {}).get("min_storm_resolve", 10.0))
+    rain_bld_cnt = sum(1 for b in snap.buildings if b.category == "workshop" and b.rainpunk_unlocked)
+    real_glades = sum(1 for g in snap.discovered_glades if g.model != "Available Field Resources")
+    imp_ratio = float(snap.impatience) / max(1.0, float(snap.impatience_limit))
+
+    scores: dict[str, tuple[float, str]] = {}
+    for r in present:
+        if r == "Lizard":
+            sc = 9.0 if (snap.season == 2 or min_storm <= 4.0) else 3.5
+            scores[r] = (sc, "全村 +1 满意度（风暴抗压/冲声望稳妥）")
+        elif r == "Bat":
+            sc = (6.0 + rain_bld_cnt * 1.8) if rain_bld_cnt >= 2 else 1.5
+            scores[r] = (sc, f"每座装有雨引擎的建筑 -10 敌意（当前 {rain_bld_cnt} 座，降 {-10 * rain_bld_cnt} 点）")
+        elif r == "Foxes":
+            sc = (5.0 + real_glades * 1.2) if real_glades >= 3 else 2.5
+            scores[r] = (sc, f"降低已开空地带来的敌意（已开 {real_glades} 块）")
+        elif r == "Human":
+            sc = 8.5 if imp_ratio >= 0.45 else 4.0
+            scores[r] = (sc, "女王焦躁增长减缓 25%（拖后期/防爆条核心）")
+        elif r == "Beaver":
+            sc = 8.5 if fuel_sec < 360.0 else 3.5
+            scores[r] = (sc, "火塘燃料燃烧时间延长 20%（省木省煤）")
+        elif r == "Harpy":
+            sc = 8.0 if (snap.year <= 3 and min_storm > 3.0) else 5.0
+            scores[r] = (sc, "全村村民携带上限 +5（前中期大幅提速搬运与采集）")
+        elif r == "Frog":
+            sc = 7.0 if (snap.total_population < 18 and min_storm > 3.0) else 2.5
+            scores[r] = (sc, "流民到达速度 +50%（缺人扩编期适用）")
+
+    if not scores:
+        return None
+    best_r, (best_sc, reason) = max(scores.items(), key=lambda kv: kv[1][0])
+    return {
+        "race": best_r,
+        "race_label": db.t(best_r),
+        "reason": reason,
+        "score": round(best_sc, 1),
+    }
 
 
 def solve_storm_and_micro(
@@ -75,16 +139,18 @@ def solve_storm_and_micro(
                 }
 
     # 2. If Storm still has leaving_species even after max pullback + favoring, compute cheapest Hearth Sacrifice
+    # ONLY Wood (-50) and Coal (-80) reduce Hostility in AtS (Oil boosts prod speed, Sea Marrow boosts event speed; Algae only with biome perk)
     sacrifice_plan: dict[str, Any] | None = None
     if best_storm_plan and best_storm_plan["leaving_species"]:
-        # Hearth sacrifice recipes: Wood (-50 host / 30 wood/min?), Sea Marrow (-80), Coal (-60), Oil (-50)
-        # Standard AtS sacrifice: Wood (-50 hostility per stack, ~2.5 wood/sec? 150/min), Coal (-60 host, ~20/min), Oil (-50), Sea Marrow (-80)
-        sac_candidates = [
-            ("[Crafting] Sea Marrow", 80, 12.0),
-            ("[Crafting] Coal", 60, 15.0),
-            ("[Crafting] Oil", 50, 20.0),
-            ("[Mat Raw] Wood", 50, 60.0),
+        mods = prestige_modifiers(snap.prestige)
+        sac_mult = mods["sacrifice_burn_mult"]
+        active_cs_low = " ".join(snap.cornerstone_pick.active_cornerstones or []).lower()
+        sac_candidates: list[tuple[str, int, float]] = [
+            ("[Crafting] Coal", 80, 15.0 * sac_mult),
+            ("[Mat Raw] Wood", 50, 60.0 * sac_mult),
         ]
+        if "algae" in active_cs_low:
+            sac_candidates.append(("[Mat Raw] Algae", 50, 20.0 * sac_mult))
         best_sac = None
         for gname, h_red, per_min in sac_candidates:
             stock = snap.goods.get(gname, 0)
@@ -125,7 +191,7 @@ def solve_storm_and_micro(
         for rname, sp in snap.species.items():
             if sp.population <= 0:
                 continue
-            thr = species_resolve_threshold(rname, sp.reputation_gained, snap.prestige, db)
+            thr = effective_resolve_threshold(rname, sp, snap, db)
             r_rpm = species_rpm(rname, proj[rname], sp.population, thr, db)
             rpm_map[rname] = round(r_rpm, 3)
             tot_rpm += r_rpm
@@ -166,15 +232,17 @@ def solve_storm_and_micro(
                         if og:
                             produced_goods.add(og)
     food_sec = food_runway_seconds(snap, db)
+    fuel_sec = fuel_runway_seconds(snap, db)
 
     for rname, sp in snap.species.items():
         if sp.population <= 0:
             continue
         rm = db.get_race(rname)
-        thr = species_resolve_threshold(rname, sp.reputation_gained, snap.prestige, db)
+        thr = effective_resolve_threshold(rname, sp, snap, db)
         permits = snap.consumption_permits.get(rname, {})
         potential_gain = 0.0
         unlockable_items: list[dict[str, Any]] = []
+        enabled_produced_cfoods: list[tuple[int, str]] = []
 
         for nid in rm.get("needs") or []:
             ninfo = db.get_need(nid)
@@ -187,12 +255,36 @@ def solve_storm_and_micro(
             bonus = float(ninfo.get("resolveBonus", 4))
             currently_allowed = permits.get(ref_good, True)
             gm = db.get_good(ref_good)
-            is_complex_food = str(gm.get("category", "")) == "FoodProcessed" or ref_good.startswith("[Food Processed]")
+            is_complex_food = (
+                str(gm.get("category", "")) in ("FoodProcessed", "Food")
+                and ref_good.startswith("[Food Processed]")
+            )
+            is_produced = ref_good in produced_goods
+            if is_complex_food and is_produced and currently_allowed:
+                enabled_produced_cfoods.append((stock, ref_good))
+
+        # Keep the single best produced complex food enabled to multiply raw calories; flag extra 2nd/3rd ones when not pushing rep
+        keep_cfood = max(enabled_produced_cfoods, key=lambda x: x[0])[1] if enabled_produced_cfoods else ""
+
+        for nid in rm.get("needs") or []:
+            ninfo = db.get_need(nid)
+            ref_good = ninfo.get("referenceGood")
+            if not ref_good:
+                continue
+            if ninfo.get("requiresInstitution") and nid not in avail_service_needs:
+                continue
+            stock = snap.goods.get(ref_good, 0)
+            bonus = float(ninfo.get("resolveBonus", 4))
+            currently_allowed = permits.get(ref_good, True)
+            gm = db.get_good(ref_good)
+            is_complex_food = (
+                str(gm.get("category", "")) in ("FoodProcessed", "Food")
+                and ref_good.startswith("[Food Processed]")
+            )
             is_produced = ref_good in produced_goods
 
             if is_complex_food and is_produced:
-                # Never recommend starving villagers of actively produced complex food (multiplies calories + boosts resolve!)
-                if not currently_allowed:
+                if not currently_allowed and not enabled_produced_cfoods:
                     consumption_advice.append({
                         "species": rname,
                         "species_label": db.t(rname),
@@ -200,6 +292,15 @@ def solve_storm_and_micro(
                         "good_label": db.t(ref_good),
                         "action": "ENABLE",
                         "reason": f"✅ 已稳定量产 {db.t(ref_good)}，建议保持对 {db.t(rname)} 开启消费（既省生食又能稳住满意度）！",
+                    })
+                elif currently_allowed and len(enabled_produced_cfoods) >= 2 and ref_good != keep_cfood and sp.target_resolve > 8.0 and sp.target_resolve < thr - 4.0:
+                    consumption_advice.append({
+                        "species": rname,
+                        "species_label": db.t(rname),
+                        "good": ref_good,
+                        "good_label": db.t(ref_good),
+                        "action": "LOCK",
+                        "reason": f"🍞 {db.t(rname)} 已开启 {db.t(keep_cfood)} 倍增口粮，建议暂锁多余的 {db.t(ref_good)}（同餐多开会双倍吃掉高级食物）。",
                     })
             elif currently_allowed and stock > 0 and sp.target_resolve > 8.0 and sp.target_resolve < thr - 6.0:
                 if not is_produced and (not is_complex_food and stock < 25 or (is_complex_food and stock < 15 and food_sec > 600.0)):
@@ -231,13 +332,23 @@ def solve_storm_and_micro(
                 "can_favor": bool(rm.get("canBeFavored", True)),
             })
 
-    # 5. Rainpunk Engine Comfort / Blightrot Advice
+    # 5. Rainpunk Engine Comfort (+5 Lv1 / +10 Lv2) & Firekeeper Advice
     rainpunk_advice: list[str] = []
+    min_storm_res = float((best_storm_plan or {}).get("min_storm_resolve", 10.0))
     for b in snap.buildings:
         if b.category == "workshop" and b.rainpunk_unlocked and b.assigned_workers > 0:
-            # Right dial (engine index 1) gives +5 resolve to workers!
-            if len(b.engines) >= 2 and b.engines[1] == 0:
-                rainpunk_advice.append(f"{db.t(b.model)} 已开启雨朋克且有工人，可考虑在冲刺声望时微调右侧水泵提供 +5 满意度（注意疫腐囊肿）。")
+            # Right dial (engine index 1): Lv1 = +5, Lv2 = +10 resolve to workers
+            if len(b.engines) >= 2 and b.engines[1] < 2:
+                if min_storm_res <= 3.0 or snap.season == 2:
+                    rainpunk_advice.append(
+                        f"⛈️ {db.t(b.model)} 右侧舒适度拨盘可调至 1–2 档（提供 +5/+10 满意度）救场风暴期高危工人（注意清理囊肿）。"
+                    )
+                elif b.engines[1] == 0:
+                    rainpunk_advice.append(
+                        f"{db.t(b.model)} 已开启雨朋克且有工人，冲刺声望时可调右侧水泵提供 +5/+10 满意度（注意疫腐囊肿）。"
+                    )
+
+    firekeeper_advice = _recommend_firekeeper(snap, db, best_storm_plan, fuel_sec)
 
     # Note: active event debuffs already reflect in snap.hostility/target_resolve;
     # record if an active working debuff will expire cleanly before Storm starts.
@@ -255,7 +366,8 @@ def solve_storm_and_micro(
         "drizzle_favor_plan": best_rep_plan,
         "consumption_advice": consumption_advice[:10],
         "resolve_push_opportunities": sorted(push_candidates, key=lambda x: -x["push_rpm"]),
-        "rainpunk_advice": rainpunk_advice,
+        "rainpunk_advice": rainpunk_advice[:4],
+        "firekeeper_advice": firekeeper_advice,
         "active_event_debuffs": active_debuffs,
         "rep_remaining": round(rep_needed, 2),
     }

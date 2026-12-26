@@ -87,6 +87,7 @@ class BlueprintPickState:
     is_wild: bool = False
     options: list[dict[str, str]] = field(default_factory=list)
     rerolls_left: int = 0
+    rerolls_used: int = 0
     extended_options: int = 0
     wild_picks_left: int = 0
 

@@ -9,7 +9,7 @@ import urllib.request
 from typing import Any
 
 from ats_advisor.config import AdvisorConfig
-from ats_advisor.game_db import GameDB
+from ats_advisor.game_db import GameDB, parse_prestige_from_difficulty
 from bridge.bridge_manager import EXPECTED_BRIDGE_VERSION
 from ats_advisor.models import (
     BlightState,
@@ -120,6 +120,11 @@ def _parse_buildings_from_dict(
         ("blightPosts", "blight_post"),
         ("storages", "storage"),
         ("tradingPosts", "trading_post"),
+        ("extractors", "extractor"),
+        ("shrines", "shrine"),
+        ("ports", "port"),
+        ("blackMarkets", "black_market"),
+        ("perkCrafters", "perk_crafter"),
     ]
     for key, cat in mapping:
         for item in bstate.get(key) or []:
@@ -137,13 +142,17 @@ def _parse_buildings_from_dict(
             if cat == "hearth":
                 hub = int(item.get("hubIndex", 0))
                 hub_levels.append(hub)
-                burning_left = max(burning_left, float(item.get("burningTimeLeft", 0.0)))
+                burning_left += float(item.get("burningTimeLeft", 0.0))
                 extra["hubIndex"] = hub
                 extra["corruption"] = float(item.get("corruption", 0.0))
                 extra["burningTimeLeft"] = float(item.get("burningTimeLeft", 0.0))
                 extra["sacrificeRecipes"] = [
                     sr for sr in (item.get("sacrificeRecipes") or []) if isinstance(sr, dict)
                 ]
+            elif cat == "extractor":
+                wobj = item.get("water") or item.get("deposit") or ""
+                extra["waterType"] = str(wobj)
+                extra["automatons"] = count_workers(item.get("automatons"))
             elif cat == "house":
                 extra["residents"] = len(item.get("residents") or [])
                 extra["bonusCapacity"] = int(item.get("bonusCapacity", 0))
@@ -393,7 +402,7 @@ def parse_save_dict(
         free_cysts=total_active_cysts,
         corruption_per_sec=total_active_cysts * 0.16 * float(diff_info.get("blightRate", 1.0)),
         hearth_corruption=hearth_corruption,
-        purging_fire_stock=goods_map.get("Purging Fire", 0),
+        purging_fire_stock=int(goods_map.get("Blight Fuel", 0) or goods_map.get("Purging Fire", 0)),
     )
 
     # Actors & Species
@@ -439,7 +448,8 @@ def parse_save_dict(
                 {"building": str(o.get("building", "")), "set": str(o.get("set", ""))}
                 for o in cp["options"] if isinstance(o, dict)
             ],
-            rerolls_left=int(rep_rew.get("currentRerolls", 0)),
+            rerolls_left=0,
+            rerolls_used=int(rep_rew.get("currentRerolls", 0)),
             extended_options=int(rep_rew.get("extendedOptions", 0)),
             wild_picks_left=int(rep_rew.get("wildPicksLeft", 0)),
         )
@@ -619,7 +629,7 @@ def parse_save_dict(
         biome=str(cond.get("biomeName", "Royal Woodlands")),
         map_name=str(cond.get("mapName", "")),
         difficulty=diff_name,
-        prestige=int(diff_info.get("prestige", 0)),
+        prestige=parse_prestige_from_difficulty(diff_name, diff_info),
         year=int(gp.get("year", 1)),
         season=season,
         quarter=int(gp.get("quarter", 0)),
@@ -674,7 +684,11 @@ def parse_embarkation(meta: dict[str, Any], db: GameDB) -> EmbarkationState | No
         return None
     gc = meta.get("gameConditions") or {}
     perks = meta.get("perks") or {}
-    base_pts = 4 + int(perks.get("bonusPreparationPoints", 0))
+    raw_pts = eb.get("points") or eb.get("preparationPoints") or gc.get("preparationPoints")
+    if raw_pts is not None:
+        base_pts = int(raw_pts)
+    else:
+        base_pts = 4 + int(perks.get("bonusPreparationPoints", 0))
     return EmbarkationState(
         caravans=list(eb.get("caravans") or []),
         goods_options=list(eb.get("goodsOptions") or []),
@@ -735,7 +749,7 @@ def parse_live_dto(dto: dict[str, Any], db: GameDB, meta: dict[str, Any] | None 
         corruption_per_sec=float(bl_raw.get("corruptionPerSec", 0.0)),
         predicted_pct=float(bl_raw.get("predictedPct", 0.0)),
         hearth_corruption=hearth_corruption,
-        purging_fire_stock=goods_map.get("Purging Fire", 0),
+        purging_fire_stock=int(goods_map.get("Blight Fuel", 0) or goods_map.get("Purging Fire", 0)),
     )
 
     species_map: dict[str, SpeciesState] = {}
@@ -766,7 +780,8 @@ def parse_live_dto(dto: dict[str, Any], db: GameDB, meta: dict[str, Any] | None 
         bp_pick = BlueprintPickState(
             is_wild=bool(cp.get("isWild", False)),
             options=[{"building": str(o.get("building", "")), "set": str(o.get("set", ""))} for o in cp["options"] if isinstance(o, dict)],
-            rerolls_left=int(rep_rew.get("currentRerolls", 0)),
+            rerolls_left=0,
+            rerolls_used=int(rep_rew.get("currentRerolls", 0)),
             extended_options=int(rep_rew.get("extendedOptions", 0)),
             wild_picks_left=int(rep_rew.get("wildPicksLeft", 0)),
         )
@@ -874,6 +889,10 @@ def parse_live_dto(dto: dict[str, Any], db: GameDB, meta: dict[str, Any] | None 
         for g in (gl_raw.get("discovered") or []) if isinstance(g, dict)
     ]
 
+    diff_prestige = parse_prestige_from_difficulty(diff_name, diff_info)
+    raw_prestige = int(cond.get("prestige", diff_prestige) or 0)
+    resolved_prestige = diff_prestige if diff_prestige > 0 else max(0, raw_prestige)
+
     return SettlementSnapshot(
         source="live_bridge",
         mode="settlement",
@@ -881,7 +900,7 @@ def parse_live_dto(dto: dict[str, Any], db: GameDB, meta: dict[str, Any] | None 
         biome=str(cond.get("biomeName", "Royal Woodlands")),
         map_name=str(cond.get("mapName", "")),
         difficulty=diff_name,
-        prestige=int(cond.get("prestige", diff_info.get("prestige", 0))),
+        prestige=resolved_prestige,
         year=int(cal.get("year", 1)),
         season=int(cal.get("season", 0)),
         quarter=int(cal.get("quarter", 0)),

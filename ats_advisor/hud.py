@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+import sys
 import tkinter as tk
 import urllib.request
 import webbrowser
@@ -73,7 +75,7 @@ class FloatingHud:
         if rep.get("mode") != "settlement":
             self.lbl_kpi.config(text=rep.get("summary", {}).get("status", "等待进入定居点"))
             decs = rep.get("decisions") or []
-            self.lbl_tips.config(text=decs[0]["action_summary"] if decs else "")
+            self.lbl_tips.config(text=decs[0].get("action_summary", "") if decs else "")
             return
 
         s = rep.get("summary") or {}
@@ -98,8 +100,9 @@ class FloatingHud:
             with urllib.request.urlopen(f"{self.api_url}/api/report", timeout=0.5) as resp:
                 if resp.status == 200:
                     self.update_from_payload(json.loads(resp.read().decode("utf-8")))
-        except Exception:
-            pass
+        except Exception as exc:
+            if os.environ.get("ATS_DEBUG"):
+                print(f"[HUD] poll error: {exc}", file=sys.stderr)
         self.root.after(1000, self._poll_loop)
 
     def run(self) -> None:

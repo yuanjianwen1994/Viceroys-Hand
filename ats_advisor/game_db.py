@@ -9,6 +9,40 @@ from typing import Any
 from ats_advisor.config import DATA_DIR, user_data_dir
 
 
+_ROMAN_NUMERALS: dict[str, int] = {
+    "I": 1, "II": 2, "III": 3, "IV": 4, "V": 5,
+    "VI": 6, "VII": 7, "VIII": 8, "IX": 9, "X": 10,
+    "XI": 11, "XII": 12, "XIII": 13, "XIV": 14, "XV": 15,
+    "XVI": 16, "XVII": 17, "XVIII": 18, "XIX": 19, "XX": 20,
+}
+
+
+def parse_prestige_from_difficulty(diff_id: str, entry: dict[str, Any] | None = None) -> int:
+    """Resolve true 1..20 Prestige level from difficulty ID/entry (fixes Unity 0-based ascensionIndex)."""
+    if diff_id:
+        m_p = re.search(r"\bPrestige\s*(\d+)\b", diff_id, re.IGNORECASE)
+        if m_p:
+            return max(0, min(20, int(m_p.group(1))))
+        m_a = re.search(r"\bAscension\s+([IVX]+)\b", diff_id, re.IGNORECASE)
+        if m_a:
+            val = _ROMAN_NUMERALS.get(m_a.group(1).upper())
+            if val is not None:
+                return val
+        m_idx = re.match(r"^\s*(\d+)\s+Ascension\b", diff_id, re.IGNORECASE)
+        if m_idx:
+            return max(1, min(20, int(m_idx.group(1)) - 3))
+    if isinstance(entry, dict):
+        if entry.get("isAscension") is True:
+            raw_p = int(entry.get("prestige", 0) or 0)
+            return max(1, min(20, raw_p))
+        idx = entry.get("index")
+        if isinstance(idx, int) and 4 <= idx <= 23:
+            return idx - 3
+        raw_p = int(entry.get("prestige", 0) or 0)
+        return max(0, raw_p)
+    return 0
+
+
 class GameDB:
     def __init__(self, data_dir: pathlib.Path | None = None) -> None:
         self.data_dir = data_dir or DATA_DIR
@@ -54,7 +88,58 @@ class GameDB:
                             merged[k] = v
                     dst[key] = merged
                 else:
-                    dst[key] = item
+                    dst[key] = dict(item)
+
+        # Heal & normalize difficulties (Unity ascensionIndex is 0-based; preserve static combat/rep params)
+        diffs = self.db.setdefault("difficulties", {})
+        for dk, dv in list(diffs.items()):
+            if not isinstance(dv, dict):
+                continue
+            true_p = parse_prestige_from_difficulty(dk, dv)
+            dv["prestige"] = true_p
+            if true_p > 0:
+                base_p = diffs.get(f"Prestige {true_p}")
+                if isinstance(base_p, dict):
+                    for k in ("hostilityMultiplier", "reputationToWin", "impatienceLimit", "stormDuration", "blightRate", "impatiencePerSec", "modifiers"):
+                        if dv.get(k) is None and base_p.get(k) is not None:
+                            dv[k] = base_p[k]
+                else:
+                    dv.setdefault("hostilityMultiplier", 3.0)
+                    dv.setdefault("reputationToWin", 18)
+                    dv.setdefault("impatienceLimit", 14)
+                    dv.setdefault("stormDuration", 240.0 if true_p >= 2 else 120.0)
+                    dv.setdefault("blightRate", 1.5 if true_p >= 11 else 1.0)
+                    dv.setdefault("impatiencePerSec", 0.0085)
+
+        # Ensure live Blight Post carries its Blight Fuel recipe if older bridge omitted it
+        bp = self.db.get("buildings", {}).get("Blight Post")
+        if isinstance(bp, dict) and not bp.get("recipes"):
+            bp["recipes"] = [{
+                "recipeName": "Blight Fuel",
+                "producedGood": "Blight Fuel",
+                "amount": 2,
+                "grade": 2,
+                "productionTime": 32.0,
+                "ingredients": [[
+                    {"good": "[Mat Raw] Wood", "amount": 4},
+                    {"good": "[Crafting] Coal", "amount": 1},
+                    {"good": "[Crafting] Oil", "amount": 2},
+                    {"good": "[Crafting] Sea Marrow", "amount": 1},
+                ]],
+            }]
+
+        # Normalize static-only special Institution providedNeeds to match live race needs keys
+        live_needs = self.db.get("needs", {})
+        need_alias = {}
+        if "Leasiure" in live_needs:
+            need_alias["Leisure"] = "Leasiure"
+        if "Bloodthirst" in live_needs:
+            need_alias["Brawling"] = "Bloodthirst"
+        if need_alias:
+            for binfo in self.db.get("buildings", {}).values():
+                if isinstance(binfo, dict) and binfo.get("type") == "Institution" and binfo.get("providedNeeds"):
+                    binfo["providedNeeds"] = [need_alias.get(n, n) for n in binfo["providedNeeds"]]
+
         self.db["liveSynced"] = True
 
     def merge_live_db(self, live_payload: dict[str, Any]) -> bool:
@@ -138,12 +223,16 @@ class GameDB:
     def get_difficulty(self, diff_id: str) -> dict[str, Any]:
         diffs = self.db.get("difficulties", {})
         if diff_id in diffs:
-            return diffs[diff_id]
-        m = re.search(r"Prestige\s*(\d+)", diff_id or "", re.IGNORECASE)
-        if m:
-            k = f"Prestige {m.group(1)}"
+            out = dict(diffs[diff_id])
+            out["prestige"] = parse_prestige_from_difficulty(diff_id, out)
+            return out
+        p = parse_prestige_from_difficulty(diff_id)
+        if p > 0:
+            k = f"Prestige {p}"
             if k in diffs:
-                return diffs[k]
+                out = dict(diffs[k])
+                out["prestige"] = p
+                return out
         return diffs.get("0 Normal", {
             "index": 0, "prestige": 0, "zh": diff_id, "en": diff_id,
             "hostilityMultiplier": 1.0, "reputationToWin": 14, "impatienceLimit": 14,
