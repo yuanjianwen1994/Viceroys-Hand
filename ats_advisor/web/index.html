@@ -938,7 +938,7 @@ function decisionOptionIcon(category, opt) {
   const id = String(opt?.id || '');
   if (category === 'seal') return ['biome', 'Sealed Biome'];
   if (category === 'blueprint') return ['building', id];
-  if (category === 'cornerstone') return ['effect', id];
+  if (category === 'cornerstone') return opt?.is_decline ? ['good', '[Valuable] Amber'] : ['effect', id];
   if (category === 'orders') return ['order', id];
   if (category === 'newcomers') return ['ui', 'caravan'];
   if (category === 'glades') {
@@ -965,6 +965,21 @@ function tradeBadgeHtml(kind) {
   if (kind === 'trader_sell') return '<span class="trade-pill sell">卖出盈余</span>';
   if (kind === 'trade_route') return '<span class="trade-pill route">商路发车</span>';
   if (kind === 'hold_assets') return '<span class="trade-pill hold">守仓惜售</span>';
+  return '';
+}
+
+function decisionBadgeHtml(category, opt) {
+  if (category === 'trade') return tradeBadgeHtml(opt?.kind);
+  if (category === 'cornerstone' && opt?.is_decline) {
+    return '<span class="trade-pill hold">放弃领琥珀</span>';
+  }
+  if (category === 'orders') {
+    if (opt?.type === 'ready') return '<span class="trade-pill buy">可立即交付</span>';
+    const slotCls = opt?.slot_best ? 'combo' : 'hold';
+    const slotLbl = opt?.slot_best ? `槽位#${opt?.slot_id || '?'} 优选` : `槽位#${opt?.slot_id || '?'} 备选`;
+    const timedHtml = opt?.timed ? '<span class="trade-pill sell">⏱ 限时</span>' : '';
+    return `<span class="trade-pill ${slotCls}">${slotLbl}</span>${timedHtml}`;
+  }
   return '';
 }
 
@@ -1227,7 +1242,7 @@ function renderDecisions(rep) {
   const cur = decs[activeTabIdx];
   const optsHtml = (cur.options || []).map((o, idx) => {
     const [ikind, iid] = decisionOptionIcon(cur.category, o);
-    const tpill = cur.category === 'trade' ? tradeBadgeHtml(o.kind) : '';
+    const tpill = decisionBadgeHtml(cur.category, o);
     const reasonsHtml = (o.reasons || []).length
       ? `<ul class="reasons">${o.reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul>`
       : '';

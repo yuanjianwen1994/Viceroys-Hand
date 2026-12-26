@@ -18,6 +18,7 @@ from ats_advisor.game_db import GameDB
 from ats_advisor.lp_optimizer import solve_settlement_lp
 from ats_advisor.mechanics import (
     blightrot_storm_forecast,
+    build_settlement_context,
     detect_settlement_archetype,
     food_runway_seconds,
     fuel_runway_seconds,
@@ -69,8 +70,9 @@ class AdvisorEngine:
         # 2. HiGHS LP Supply-Chain & Workforce Optimization
         lp_base = solve_settlement_lp(snap, self.db)
 
-        # 2b. Archetype & Multi-Channel Win Path Detection
+        # 2b. Archetype & Multi-Channel Win Path Detection + 8-Way Cross-System Context
         archetype = detect_settlement_archetype(snap, self.db, lp_base)
+        ctx = build_settlement_context(snap, self.db, lp_base, archetype=archetype)
 
         # 3. Storm Survival & Micro Solver
         micro_plan = solve_storm_and_micro(snap, self.db, lp_base)
@@ -81,11 +83,11 @@ class AdvisorEngine:
         seal_rec = evaluate_seal_quest(snap, self.db, lp_base)
         for rec in (
             seal_rec,
-            evaluate_blueprints(snap, self.db, lp_base, archetype=archetype),
-            evaluate_cornerstones(snap, self.db, lp_base, archetype=archetype),
-            evaluate_orders(snap, self.db, lp_base),
+            evaluate_blueprints(snap, self.db, lp_base, archetype=archetype, ctx=ctx),
+            evaluate_cornerstones(snap, self.db, lp_base, archetype=archetype, ctx=ctx),
+            evaluate_orders(snap, self.db, lp_base, archetype=archetype, ctx=ctx),
             evaluate_newcomers(snap, self.db, lp_base, archetype=archetype),
-            evaluate_trade(snap, self.db, lp_base, archetype=archetype),
+            evaluate_trade(snap, self.db, lp_base, archetype=archetype, ctx=ctx),
             glades_rec,
         ):
             if rec is not None:
@@ -238,7 +240,7 @@ class AdvisorEngine:
 
         # Pending high-value decision alerts
         for d in decisions:
-            if d.category in ("blueprint", "cornerstone", "newcomers") or (d.category == "orders" and "立即交付" in d.action_summary):
+            if d.category in ("blueprint", "cornerstone", "orders", "newcomers"):
                 alerts.append(AlertItem(
                     severity="DECISION",
                     code=f"DEC_{d.category.upper()}",

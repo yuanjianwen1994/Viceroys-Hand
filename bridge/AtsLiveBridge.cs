@@ -134,7 +134,7 @@ namespace AtsLiveBridge
     public sealed class BridgeBehaviour : MonoBehaviour
     {
         private const int Port = 27182;
-        private const string BridgeVersion = "1.3.0";
+        private const string BridgeVersion = "1.4.0";
         private static readonly JsonSerializerSettings SafeJsonSettings = new JsonSerializerSettings
         {
             ReferenceLoopHandling = ReferenceLoopHandling.Ignore,
@@ -1062,6 +1062,58 @@ namespace AtsLiveBridge
                     }
                     catch { }
                     root["cornerstones"] = st.Cornerstones;
+                    try
+                    {
+                        if (st.Cornerstones != null)
+                        {
+                            var csDetailMap = new Dictionary<string, object>();
+                            if (st.Cornerstones.currentPicks != null)
+                            {
+                                foreach (var cp in st.Cornerstones.currentPicks)
+                                {
+                                    if (cp == null || cp.options == null) continue;
+                                    foreach (var optId in cp.options)
+                                    {
+                                        if (string.IsNullOrEmpty(optId) || csDetailMap.ContainsKey(optId)) continue;
+                                        try { csDetailMap[optId] = SerializeEffectDetail(main.Settings.GetEffect(optId)); } catch { }
+                                    }
+                                }
+                            }
+                            root["cornerstoneDetails"] = csDetailMap;
+
+                            var activeCsDetails = new List<object>();
+                            if (st.Cornerstones.activeCornerstones != null)
+                            {
+                                foreach (var aid in st.Cornerstones.activeCornerstones)
+                                {
+                                    if (string.IsNullOrEmpty(aid)) continue;
+                                    try
+                                    {
+                                        var det = SerializeEffectDetail(main.Settings.GetEffect(aid));
+                                        if (det != null) activeCsDetails.Add(det);
+                                    }
+                                    catch { }
+                                }
+                            }
+                            root["activeCornerstoneDetails"] = activeCsDetails;
+                        }
+                        if (gs.CornerstonesService != null)
+                        {
+                            var csMeta = new Dictionary<string, object>();
+                            try
+                            {
+                                Good payoff = gs.CornerstonesService.GetDeclinePayoff();
+                                csMeta["declinePayoffGood"] = payoff.IsNone() ? "" : (payoff.name ?? "");
+                                csMeta["declinePayoffAmount"] = payoff.IsNone() ? 0 : payoff.amount;
+                            }
+                            catch { }
+                            try { csMeta["canExtend"] = gs.CornerstonesService.CanExtend(); } catch { }
+                            try { csMeta["canAffordExtend"] = gs.CornerstonesService.CanAffordExtend(); } catch { }
+                            root["cornerstoneMeta"] = csMeta;
+                        }
+                    }
+                    catch { }
+
                     root["newcomers"] = st.Newcomers;
                     root["trade"] = st.Trade;
                     root["seasonalEffects"] = st.SeasonalEffects;
@@ -1073,29 +1125,157 @@ namespace AtsLiveBridge
                         {
                             if (os == null) continue;
                             bool canComp = false;
+                            OrderModel om = null;
                             try
                             {
                                 if (!string.IsNullOrEmpty(os.model))
                                 {
-                                    var om = main.Settings.GetOrder(os.model);
+                                    om = main.Settings.GetOrder(os.model);
                                     if (os.picked && !os.isFailed && om != null)
                                         canComp = gs.OrdersService.CanComplete(os, om);
                                 }
                             }
                             catch { }
+
+                            var ordObjList = new List<object>();
+                            try
+                            {
+                                if (om != null)
+                                {
+                                    OrderLogic[] logics = om.GetLogics(os);
+                                    if (logics != null)
+                                    {
+                                        for (int li = 0; li < logics.Length; li++)
+                                        {
+                                            ObjectiveState ost = (os.objectives != null && li < os.objectives.Length) ? os.objectives[li] : null;
+                                            var lo = SerializeOrderLogic(logics[li], ost);
+                                            if (lo != null) ordObjList.Add(lo);
+                                        }
+                                    }
+                                }
+                            }
+                            catch { }
+
+                            var ordRewDetails = new List<object>();
+                            try
+                            {
+                                if (os.rewards != null)
+                                {
+                                    foreach (var rid in os.rewards)
+                                    {
+                                        if (string.IsNullOrEmpty(rid)) continue;
+                                        try
+                                        {
+                                            var ed = SerializeEffectDetail(main.Settings.GetEffect(rid));
+                                            if (ed != null) ordRewDetails.Add(ed);
+                                        }
+                                        catch { }
+                                    }
+                                }
+                            }
+                            catch { }
+
+                            var resolvedPicks = new List<object>();
+                            try
+                            {
+                                if (os.picks != null)
+                                {
+                                    foreach (var pk in os.picks)
+                                    {
+                                        if (pk == null || string.IsNullOrEmpty(pk.model)) continue;
+                                        OrderModel pom = null;
+                                        try { pom = main.Settings.GetOrder(pk.model); } catch { }
+                                        var pkObjs = new List<object>();
+                                        try
+                                        {
+                                            if (pom != null)
+                                            {
+                                                OrderLogic[] plogics = pom.GetLogics(pk.setIndex);
+                                                if (plogics != null)
+                                                {
+                                                    for (int pli = 0; pli < plogics.Length; pli++)
+                                                    {
+                                                        var plo = SerializeOrderLogic(plogics[pli], null);
+                                                        if (plo != null) pkObjs.Add(plo);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        catch { }
+
+                                        var pkRews = new List<object>();
+                                        try
+                                        {
+                                            if (pk.rewards != null)
+                                            {
+                                                foreach (var rid in pk.rewards)
+                                                {
+                                                    if (string.IsNullOrEmpty(rid)) continue;
+                                                    try
+                                                    {
+                                                        var ed = SerializeEffectDetail(main.Settings.GetEffect(rid));
+                                                        if (ed != null) pkRews.Add(ed);
+                                                    }
+                                                    catch { }
+                                                }
+                                            }
+                                        }
+                                        catch { }
+
+                                        string pkDisp = pk.model;
+                                        try
+                                        {
+                                            if (pom != null && pom.displayName != null && !string.IsNullOrEmpty(pom.displayName.Text))
+                                                pkDisp = pom.displayName.Text;
+                                        }
+                                        catch { }
+
+                                        resolvedPicks.Add(new Dictionary<string, object>
+                                        {
+                                            { "model", pk.model },
+                                            { "setIndex", pk.setIndex },
+                                            { "failed", pk.failed },
+                                            { "displayName", pkDisp },
+                                            { "canBeFailed", pom != null && pom.canBeFailed },
+                                            { "timeToFail", pom != null ? pom.timeToFail : 0f },
+                                            { "objectives", pkObjs },
+                                            { "rewards", pk.rewards },
+                                            { "rewardDetails", pkRews }
+                                        });
+                                    }
+                                }
+                            }
+                            catch { }
+
+                            string ordDisp = os.model ?? "";
+                            try
+                            {
+                                if (om != null && om.displayName != null && !string.IsNullOrEmpty(om.displayName.Text))
+                                    ordDisp = om.displayName.Text;
+                            }
+                            catch { }
+
                             ordList.Add(new Dictionary<string, object>
                             {
                                 { "id", os.id },
                                 { "model", os.model },
                                 { "tierModel", os.tierModel },
+                                { "displayName", ordDisp },
                                 { "picked", os.picked },
                                 { "seen", os.seen },
+                                { "started", os.started },
+                                { "completed", os.completed },
                                 { "isFailed", os.isFailed },
                                 { "shouldBeFailable", os.shouldBeFailable },
+                                { "canBeFailed", om != null && om.canBeFailed },
+                                { "timeToFail", om != null ? om.timeToFail : 0f },
                                 { "timeLeft", os.timeLeft },
                                 { "canComplete", canComp },
+                                { "objectives", ordObjList },
                                 { "rewards", os.rewards },
-                                { "picks", os.picks }
+                                { "rewardDetails", ordRewDetails },
+                                { "picks", os.picks },
+                                { "resolvedPicks", resolvedPicks }
                             });
                         }
                     }
@@ -1544,7 +1724,9 @@ namespace AtsLiveBridge
                 { "id", em.Name },
                 { "displayName", em.DisplayName },
                 { "description", em.Description },
-                { "isPositive", em.IsPositive }
+                { "isPositive", em.IsPositive },
+                { "rarity", em.rarity.ToString() },
+                { "tradingBuyValue", em.tradingBuyValue }
             };
             var gr = em as GlobalResolveEffectEffectModel;
             if (gr != null && gr.effect != null)
@@ -1567,6 +1749,31 @@ namespace AtsLiveBridge
             {
                 d["blightRateDelta"] = bm.amount;
             }
+            return d;
+        }
+
+        private static Dictionary<string, object> SerializeOrderLogic(OrderLogic lg, ObjectiveState ost)
+        {
+            if (lg == null) return null;
+            var d = new Dictionary<string, object>();
+            try { d["type"] = lg.Type.ToString(); } catch { d["type"] = "None"; }
+            try { d["timed"] = lg.Timed; } catch { d["timed"] = false; }
+            try { d["displayName"] = lg.DisplayName ?? ""; } catch { }
+            try { d["description"] = lg.Description ?? ""; } catch { }
+            try { d["amountText"] = ost != null ? (lg.GetAmountText(ost) ?? "") : (lg.GetAmountText() ?? ""); } catch { d["amountText"] = ""; }
+            try { d["objectiveText"] = ost != null ? (lg.GetObjectiveText(ost) ?? "") : ""; } catch { d["objectiveText"] = ""; }
+            try { d["completed"] = ost != null && lg.IsCompleted(ost); } catch { d["completed"] = false; }
+            try { d["currentAmount"] = ost != null ? ost.amount : (lg.HasStoredAmount ? lg.GetStoredAmount : 0); } catch { d["currentAmount"] = 0; }
+            try
+            {
+                var gl = lg as GoodLogic;
+                if (gl != null && gl.goodRef != null)
+                {
+                    d["goodName"] = gl.goodRef.good != null ? gl.goodRef.good.Name : (gl.goodRef.Name ?? "");
+                    d["goodAmount"] = gl.goodRef.amount;
+                }
+            }
+            catch { }
             return d;
         }
 

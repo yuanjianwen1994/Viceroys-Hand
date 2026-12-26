@@ -11,9 +11,11 @@ from scipy.optimize import Bounds, LinearConstraint, milp
 from ats_advisor.game_db import GameDB
 from ats_advisor.lp_optimizer import available_deposit_goods, evaluate_candidate_building
 from ats_advisor.mechanics import (
+    _ORDER_LOGIC_TAG_MAP,
     amber_unit_scale,
     biome_resource_profile,
     blightrot_storm_forecast,
+    build_settlement_context,
     collect_active_relic_missing_goods,
     collect_active_seal_goods,
     compute_strategic_reserves,
@@ -96,18 +98,23 @@ def evaluate_blueprints(
     db: GameDB,
     lp_base: dict[str, Any],
     archetype: dict[str, Any] | None = None,
+    ctx: dict[str, Any] | None = None,
 ) -> DecisionRecommendation | None:
     bp = snap.blueprint_pick
     if bp is None or not bp.options:
         return None
 
     arch = archetype or detect_settlement_archetype(snap, db, lp_base)
+    sctx = ctx or build_settlement_context(snap, db, lp_base, archetype=arch)
     mods = prestige_modifiers(snap.prestige)
     bprof = biome_resource_profile(snap.biome, db)
     shadow = lp_base.get("shadow_prices", {})
     avail_deposits = available_deposit_goods(snap, db)
     rep_left = max(1.0, float(snap.reputation_to_win) - snap.reputation)
     is_early = snap.year == 1 and snap.season == 0 and len(snap.discovered_glades) == 0
+    quest_demands = sctx.get("quest_good_demands") or {}
+    quest_tags = sctx.get("quest_action_tags") or set()
+    active_cs_text = str(sctx.get("active_cs_text") or "")
 
     # Existing best recipe grade per good
     best_existing_grade: dict[str, int] = {}
@@ -177,6 +184,15 @@ def evaluate_blueprints(
                 if matched_need:
                     synergy += (1.8 if snap.prestige >= 7 else 1.0) * grade
 
+            if g in quest_demands:
+                synergy += 3.5
+                reasons.append(f"🎯 产出当前指令/事件/封印急需物资 {db.t(g)}")
+
+            g_en_tok = re.sub(r"^\[[^\]]+\]\s*", "", str(gm.get("en", g))).lower()
+            if g_en_tok and len(g_en_tok) > 3 and active_cs_text and re.search(rf"\b{re.escape(g_en_tok)}\b", active_cs_text):
+                synergy += 3.0
+                reasons.append(f"🔗 与已持基石产线联动 ({db.t(g)})")
+
             # Building material upgrades: collect for diminishing-return slot contention scoring
             if g in mat_weights:
                 if best_existing_grade.get(g, 0) < grade:
@@ -235,6 +251,8 @@ def evaluate_blueprints(
             prov = binfo.get("providedNeeds") or []
             matched_pop = sum(species_needs.get(n, 0) for n in prov)
             inst_score = 4.0 + matched_pop * 0.8 + (3.0 if rep_left <= 6 else 0.0)
+            if "need_resolve" in quest_tags:
+                inst_score += 2.5
             synergy += inst_score
             reasons.append(f"服务建筑满足 {', '.join(db.t(n) for n in prov)}（覆盖 {matched_pop} 人次）")
 
@@ -318,55 +336,224 @@ def evaluate_blueprints(
     )
 
 
+_RACE_TEXT_TOKENS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "Human": (("human", "humans"), ("人类",)),
+    "Beaver": (("beaver", "beavers"), ("海狸",)),
+    "Lizard": (("lizard", "lizards"), ("蜥蜴",)),
+    "Harpy": (("harpy", "harpies"), ("鸟身女妖", "鹰身女妖", "女妖")),
+    "Foxes": (("fox", "foxes"), ("狐狸", "狐人")),
+    "Frog": (("frog", "frogs"), ("青蛙", "蛙人")),
+    "Bat": (("bat", "bats"), ("蝙蝠",)),
+}
+
+_CORNERSTONE_COMBO_FAMILIES: list[tuple[str, tuple[str, ...], float]] = [
+    ("贸易/琥珀雪球链", ("trade", "route", "amber", "prosper", "pack", "provision", "贸易", "琥珀", "商路"), 4.5),
+    ("献祭/控敌/疫腐链", ("sacrifice", "burn", "hostility", "cyst", "blight", "flame", "coal", "oil", "献祭", "敌意", "囊肿", "腐化"), 4.5),
+    ("探险/开箱/事件链", ("glade", "cache", "tool", "relic", "explor", "scout", "空地", "货箱", "工具", "事件"), 4.5),
+    ("雨朋克/管道引擎链", ("rain", "geyser", "engine", "water", "pipe", "雨水", "喷泉", "引擎", "管道"), 4.0),
+]
+
+
+def _match_races_in_text(text_low: str, target_race: str = "") -> set[str]:
+    matched: set[str] = set()
+    if target_race and target_race in _RACE_TEXT_TOKENS:
+        matched.add(target_race)
+    for rname, (en_toks, zh_toks) in _RACE_TEXT_TOKENS.items():
+        if any(re.search(rf"\b{tok}\b", text_low) for tok in en_toks) or any(zt in text_low for zt in zh_toks):
+            matched.add(rname)
+    return matched
+
+
 def _score_effect_value(
     effect_id: str,
     snap: SettlementSnapshot,
     db: GameDB,
     shadow: dict[str, float],
     archetype: dict[str, Any] | None = None,
+    ctx: dict[str, Any] | None = None,
+    effect_detail: dict[str, Any] | None = None,
 ) -> tuple[float, list[str], str]:
-    """Score a Cornerstone / Trader Perk using archetype, difficulty, remaining years, and bottlenecks."""
+    """Score a Cornerstone / Trader Perk across all 8 settlement dimensions."""
     eff = db.get_effect(effect_id)
+    det = effect_detail or {}
+    arch = archetype or detect_settlement_archetype(snap, db)
+    sctx = ctx or build_settlement_context(snap, db, archetype=arch)
+
     years_rem = max(1.5, 7.0 - snap.year)
-    text = f"{effect_id} {eff.get('en','')} {eff.get('desc_en','')} {eff.get('desc_zh','')}".lower()
+    if sctx["rep_left"] <= 2.5 and not sctx["is_sealed"]:
+        years_rem = min(years_rem, 2.0)
+
+    text = " ".join([
+        effect_id,
+        str(eff.get("en", "")),
+        str(eff.get("desc_en", "")),
+        str(eff.get("zh", "")),
+        str(eff.get("desc_zh", "")),
+        str(det.get("displayName", "")),
+        str(det.get("description", "")),
+    ]).lower()
+
     score = 5.0
     reasons: list[str] = []
 
-    if "hostility" in text and any(w in text for w in ("-", "reduc", "lower", "less", "decreas", "敌意", "降低", "减少")):
+    rarity = str(det.get("rarity", "")).lower()
+    if rarity in ("legendary", "mythic"):
+        score += 2.0
+    elif rarity == "epic":
+        score += 1.0
+
+    # 1. Difficulty, Hostility, Blight & Wood/Fuel Relief
+    h_delta = int(det.get("hostilityDelta", 0) or 0)
+    has_hostility_kw = "hostility" in text or "敌意" in text
+    is_host_red = h_delta < 0 or (
+        has_hostility_kw
+        and (
+            bool(re.search(r"-\s*\d+", text))
+            or any(w in text for w in ("reduc", "lower", "less", "decreas", "slower", "stop", "敌意降低", "降低敌意", "减少敌意", "降低", "减少", "减缓"))
+        )
+        and not re.search(r"\+\s*\d+\s*hostility", text)
+    )
+    is_host_inc = h_delta > 0 or (has_hostility_kw and bool(re.search(r"(\+|gain|increas)\s*[^.\n]*hostility|增加[^.\n]*敌意", text)))
+    if is_host_red:
         mult = max(1.0, snap.hostility.multiplier)
-        score += 14.0 + 4.0 * mult
+        urg_b = 3.0 if sctx["is_storm_or_high_hostility"] else 0.0
+        score += 13.0 + 3.5 * mult + urg_b
         reasons.append("降敌意核心效果：高难度生存与冲刺神器")
-    elif "hostility" in text and any(w in text for w in ("+", "gain", "increas", "增加")):
-        score -= 4.0
-        reasons.append("注意：附带增加敌意副作用")
+    elif is_host_inc:
+        pen = 6.5 if sctx["is_storm_or_high_hostility"] else 4.0
+        score -= pen
+        reasons.append("⚠️ 附带增加敌意副作用")
 
-    if any(w in text for w in ("reputation", "声望", "resolve", "满意度")):
-        score += 11.0
-        reasons.append("直接加速声望获取或全局满意度")
+    b_delta = int(det.get("blightRateDelta", 0) or 0)
+    if any(w in text for w in ("blight", "cyst", "purging fire", "腐化", "囊肿", "净化之火")) and b_delta <= 0:
+        b_bonus = 5.5 if sctx["blight_active"] else 2.0
+        score += b_bonus
+        if sctx["blight_active"]:
+            reasons.append("缓解当前疫腐/囊肿压力")
+    elif b_delta > 0:
+        score -= 5.0 if sctx["blight_active"] else 2.5
+        reasons.append("⚠️ 会加快疫腐囊肿积累")
 
-    for gid, gm in db.all_goods().items():
-        gn = gm.get("en", "").lower()
-        if gn and len(gn) > 3 and gn in text:
-            sp_w = min(6.0, shadow.get(gid, 0.5) * 0.2)
-            score += 4.0 + years_rem * 1.2 + sp_w
-            reasons.append(f"强化物资 {db.t(gid)}（剩余约 {years_rem:.1f} 年复利）")
-            break
+    # 2. Species Presence / Absence / Resolve Gap / Favoring
+    matched_races = _match_races_in_text(text, str(det.get("targetRace", "")))
+    active_matched = [r for r in matched_races if r in sctx["active_species"]]
+    absent_matched = [r for r in matched_races if r in sctx["absent_species"]]
+    if absent_matched and not active_matched:
+        score -= 10.0
+        reasons.append("⚠️ 目标种族本局不在场，收益极低")
+    elif active_matched:
+        sp_bonus = 3.5 * min(2, len(active_matched))
+        close_hits = [r for r in active_matched if r in sctx["close_to_rep_species"]]
+        low_hits = [r for r in active_matched if r in sctx["low_resolve_species"]]
+        if close_hits:
+            sp_bonus += 5.5
+            reasons.append(f"🎯 助力 {'、'.join(db.t(r).split(' ')[0] for r in close_hits)} 贴近声望阈值直冲声望")
+        elif low_hits:
+            sp_bonus += 3.0
+            reasons.append(f"补强 {'、'.join(db.t(r).split(' ')[0] for r in low_hits)} 风暴保底满意度")
+        else:
+            reasons.append(f"精准强化在场种族 ({'、'.join(db.t(r).split(' ')[0] for r in active_matched)})")
+        if "Bat" in active_matched:
+            sp_bonus += 1.5
+        score += sp_bonus
 
-    if any(w in text for w in ("amber", "trade", "trader", "琥珀", "贸易", "商人")):
-        score += 8.0 + years_rem * 0.8
-        reasons.append("增强贸易与琥珀经济滚雪球")
+    # Global Resolve / Direct Reputation
+    res_delta = int(det.get("resolveDelta", 0) or 0)
+    race_res_delta = int(det.get("raceResolveDelta", 0) or 0)
+    is_pos = det.get("isPositive", True)
+    if (res_delta > 0 or race_res_delta > 0 or (is_pos and any(w in text for w in ("resolve", "reputation", "声望", "满意度")))) and not (absent_matched and not active_matched):
+        rep_boost = 11.5 if ("reputation" in text or "声望" in text) else 9.5
+        if sctx["close_to_rep_species"] or sctx["low_resolve_species"]:
+            rep_boost += 2.5
+        if sctx["is_sealed"] and ("reputation" in text or "声望" in text):
+            rep_boost += 1.5
+        score += rep_boost
+        reasons.append("直接加速声望获取或全村满意度")
+    elif res_delta < 0 or race_res_delta < 0:
+        score -= 4.5
+        reasons.append("⚠️ 含负满意度代价")
+
+    # 3. Biome & Farming / Gathering / Rainpunk Linkage
+    bprof = sctx["biome_profile"]
+    is_farm_perk = any(w in text for w in ("farm", "fertile", "plough", "plow", "soil", "农场", "肥沃", "耕地"))
+    if is_farm_perk:
+        if sctx["has_farm"]:
+            score += 5.5
+            reasons.append("联动已建农田产线倍增")
+        elif bprof["no_fertile_soil"]:
+            score -= 4.5
+            reasons.append("⚠️ 本生态缺少肥沃耕地且暂无农场，收益受限")
+        else:
+            score += 2.5
+
+    if any(w in text for w in ("rain", "geyser", "engine", "water", "pipe", "雨水", "喷泉", "引擎", "管道")):
+        score += 5.0 if sctx["has_rainpunk"] else 2.0
+        if sctx["has_rainpunk"]:
+            reasons.append("联动雨朋克引擎")
 
     if any(w in text for w in ("fuel", "burn", "woodcutter", "speed", "燃料", "伐木", "速度")):
-        score += 6.5
+        w_bonus = 6.5 + (3.0 if (bprof["wood_scarce"] or snap.prestige >= 8) else 0.0)
+        score += w_bonus
         reasons.append("全局效率或燃料续航增益")
 
-    if archetype is not None:
-        ab, amsg = _archetype_effect_bonus(text, archetype)
-        if ab > 0:
-            score += ab
-            reasons.append(amsg)
+    # 4. Population & Newcomers
+    if any(w in text for w in ("newcomer", "villager", "citizen", "流民", "居民", "人口")):
+        if sctx["pop_deficit"] > 0:
+            score += 4.5
+            reasons.append("加快补齐流派目标人口")
+        else:
+            score += 1.5
 
-    desc = eff.get("desc_zh") or eff.get("desc_en") or ""
+    # 5. Goods / Supply Chain / Orders & Seal Good Demand
+    matched_goods = 0
+    for gid, gm in db.all_goods().items():
+        gn = str(gm.get("en", "")).lower()
+        clean_gn = re.sub(r"^\[[^\]]+\]\s*", "", gn)
+        if clean_gn and len(clean_gn) > 3 and re.search(rf"\b{re.escape(clean_gn)}\b", text):
+            sp_w = min(6.0, shadow.get(gid, 0.5) * 0.2)
+            chain_b = 3.5 if (gid in sctx["producible_goods"] or gid in sctx["species_needs"]) else 0.0
+            quest_b = 5.0 if gid in sctx["quest_good_demands"] else 0.0
+            score += 3.5 + years_rem * 1.0 + sp_w + chain_b + quest_b
+            tag = "🎯 直击指令/事件需求" if quest_b > 0 else ("产线协同" if chain_b > 0 else f"剩余约 {years_rem:.1f} 年复利")
+            reasons.append(f"强化物资 {db.t(gid)}（{tag}）")
+            matched_goods += 1
+            if matched_goods >= 2:
+                break
+
+    # 6. Trade / P9-P10 Economy
+    if any(w in text for w in ("amber", "trade", "trader", "route", "琥珀", "贸易", "商人", "商路")):
+        p9_bonus = 2.5 if snap.prestige >= 9 else 0.0
+        score += 7.0 + years_rem * 0.7 + p9_bonus
+        if "trade_route" in sctx["quest_action_tags"] or "trade" in sctx["seal_stage_text"]:
+            score += 3.5
+            reasons.append("贸易琥珀滚雪球并加速贸易指令/封印")
+        else:
+            reasons.append("增强贸易与琥珀经济滚雪球")
+
+    # 7. Orders / Glade / Seal Action Tag Linkage
+    if (("glade" in text or "relic" in text or "cache" in text or "空地" in text or "事件" in text)
+            and ({"glade", "relic"} & sctx["quest_action_tags"] or any(k in sctx["seal_stage_text"] for k in ("glade", "relic", "cache")))):
+        score += 4.5
+        reasons.append("联动空地探索/事件指令或封印目标")
+
+    # 8. Active Cornerstone Combo Synergy
+    active_cs = sctx["active_cs_text"]
+    if active_cs:
+        combo_hits = 0
+        for fname, kws, cbonus in _CORNERSTONE_COMBO_FAMILIES:
+            if any(k in text for k in kws) and any(k in active_cs for k in kws):
+                score += cbonus
+                reasons.append(f"🔗 与已持基石构成【{fname}】联动")
+                combo_hits += 1
+                if combo_hits >= 2:
+                    break
+
+    ab, amsg = _archetype_effect_bonus(text, arch)
+    if ab > 0:
+        score += ab
+        reasons.append(amsg)
+
+    desc = str(det.get("description") or eff.get("desc_zh") or eff.get("desc_en") or "")
     if not reasons:
         reasons.append(desc or "通用被动增益")
     return score, reasons, desc
@@ -377,51 +564,273 @@ def evaluate_cornerstones(
     db: GameDB,
     lp_base: dict[str, Any],
     archetype: dict[str, Any] | None = None,
+    ctx: dict[str, Any] | None = None,
 ) -> DecisionRecommendation | None:
     cs = snap.cornerstone_pick
     if not cs.options:
         return None
 
     arch = archetype or detect_settlement_archetype(snap, db, lp_base)
+    sctx = ctx or build_settlement_context(snap, db, lp_base, archetype=arch)
     shadow = lp_base.get("shadow_prices", {})
     scored: list[dict[str, Any]] = []
 
     for cid in cs.options:
-        score, reasons, desc = _score_effect_value(cid, snap, db, shadow, archetype=arch)
+        det = cs.option_details.get(cid)
+        score, reasons, desc = _score_effect_value(
+            cid, snap, db, shadow, archetype=arch, ctx=sctx, effect_detail=det,
+        )
+        lbl = str((det or {}).get("displayName") or db.t(cid))
         scored.append({
             "id": cid,
-            "label": db.t(cid),
+            "label": lbl,
             "score": round(score, 2),
             "desc": desc,
-            "reasons": reasons[:3],
+            "reasons": reasons[:4],
         })
 
     scored.sort(key=lambda x: -x["score"])
     best = scored[0]
-    decline_val = 9.0  # +10 Amber decline payoff benchmark
-    action = f"推荐选择 {best['label']}"
-    if best["score"] < decline_val:
-        action = f"选项整体较弱（最高 {best['score']} < 拒绝基准 {decline_val}），建议【拒绝拿 +10 琥珀】" + (
+
+    # Dynamic Decline (+N Amber) comparison across economy, trader, prestige & horizon
+    payoff = cs.decline_payoff_amount if cs.decline_payoff_amount > 0 else 10
+    amber = sctx["amber_stock"]
+    decline_val = 8.5 * (payoff / 10.0)
+    if snap.year <= 2 or amber < 8 or snap.trader.present:
+        decline_val += 1.5
+    if snap.prestige >= 10 or any(k in sctx["active_cs_text"] for k in ("amber", "trade", "prosper")):
+        decline_val += 1.0
+    if sctx["rep_left"] <= 2.5 and not sctx["is_sealed"]:
+        decline_val -= 2.0
+    decline_val = round(max(5.5, decline_val), 2)
+
+    decline_reason = (
+        f"拒绝全部选项可直接获得 +{payoff} 琥珀"
+        + ("（当前商人已到访/资金紧张，现金流折现高）" if (snap.trader.present or amber < 10) else "")
+    )
+    scored.append({
+        "id": "__decline__",
+        "label": f"放弃三选一 → 领取 +{payoff} 琥珀",
+        "score": decline_val,
+        "is_decline": True,
+        "desc": decline_reason,
+        "reasons": [decline_reason, f"仅当最佳基石分 < {decline_val} 时推荐拒绝"],
+    })
+    scored.sort(key=lambda x: -x["score"])
+    top_pick = scored[0]
+
+    if top_pick.get("is_decline"):
+        action = f"选项整体较弱（最高基石 {best['score']} < 拒绝基准 {decline_val}），建议【拒绝拿 +{payoff} 琥珀】" + (
             f" 或使用重随 ({cs.rerolls_left}次)" if cs.rerolls_left > 0 else ""
         )
+    else:
+        action = f"推荐选择 {best['label']}（{best['score']} 分 > 拒绝 +{payoff} 琥珀 {decline_val} 分）"
 
     return DecisionRecommendation(
         category="cornerstone",
         title="基石选择 / Cornerstone Draft",
-        best_option=best["label"],
+        best_option=top_pick["label"],
         action_summary=action,
         options=scored,
-        meta={"rerolls_left": cs.rerolls_left, "decline_benchmark": decline_val},
+        meta={
+            "rerolls_left": cs.rerolls_left,
+            "decline_benchmark": decline_val,
+            "decline_payoff": payoff,
+            "can_extend": cs.can_extend,
+        },
     )
+
+
+def _score_order_pick(
+    pk: dict[str, Any],
+    slot_id: int,
+    should_be_failable: bool,
+    snap: SettlementSnapshot,
+    db: GameDB,
+    lp_base: dict[str, Any],
+    arch: dict[str, Any],
+    sctx: dict[str, Any],
+) -> dict[str, Any]:
+    """Score one candidate Order pick inside an unpicked Queen's Order slot."""
+    mname = str(pk.get("model") or "")
+    olabel = str(pk.get("displayName") or db.t(mname))
+    pk_objs = pk.get("objectives") or []
+    pk_rews = [str(r) for r in (pk.get("rewards") or [])]
+    pk_rew_dets = [d for d in (pk.get("rewardDetails") or []) if isinstance(d, dict)]
+    shadow = lp_base.get("shadow_prices", {})
+    aid = arch["primary"]["id"]
+
+    is_timed = bool(pk.get("canBeFailed") or should_be_failable or any(ob.get("timed") for ob in pk_objs) or "timed" in mname.lower())
+    time_to_fail = float(pk.get("timeToFail", 0.0) or 0.0)
+
+    feasibility = 0.0
+    reasons: list[str] = []
+    pick_tags: set[str] = set()
+    bprof = sctx["biome_profile"]
+
+    if pk_objs:
+        for ob in pk_objs:
+            otype = str(ob.get("type") or "")
+            tag = _ORDER_LOGIC_TAG_MAP.get(otype)
+            if tag:
+                pick_tags.add(tag)
+            gname = str(ob.get("goodName") or "")
+            gamt = int(ob.get("goodAmount", 0) or 0)
+            otext = " ".join([
+                str(ob.get("displayName", "")),
+                str(ob.get("description", "")),
+                str(ob.get("amountText", "")),
+                str(ob.get("objectiveText", "")),
+            ]).lower()
+
+            # Check absent race traps
+            ob_races = _match_races_in_text(otext)
+            if ob_races and (ob_races & sctx["absent_species"]) and not (ob_races & set(sctx["active_species"].keys())):
+                feasibility -= 12.0
+                reasons.append("⚠️ 任务目标包含不在场种族")
+
+            if otype == "Good" or gname:
+                stock = int(snap.goods.get(gname, 0))
+                if gamt > 0 and stock >= gamt:
+                    feasibility += 6.5
+                    reasons.append(f"✅ 库存已达标 {db.t(gname)} ({stock}/{gamt})")
+                elif gname in sctx["producible_goods"]:
+                    feasibility += 4.0
+                    reasons.append(f"可稳定自产 {db.t(gname)} ({stock}/{gamt})")
+                elif gname in bprof["scarce_goods"]:
+                    pen = 7.0 if is_timed else 4.0
+                    feasibility -= pen
+                    reasons.append(f"⚠️ 本生态稀缺 {db.t(gname)} ({stock}/{gamt})")
+                else:
+                    feasibility += 1.0
+                    if gamt > 0:
+                        reasons.append(f"需备货 {db.t(gname)} ({stock}/{gamt})")
+                if gname in ("[Mat Processed] Parts", "[Tools] Simple Tools") and stock < max(6, gamt):
+                    feasibility -= 2.5
+                    reasons.append("注意：需消耗紧缺战略物资")
+            elif tag == "trade_route":
+                prov = snap.goods.get("[Packs] Pack of Provisions", 0)
+                if aid == "trade_engine" or prov >= 4:
+                    feasibility += 4.0
+                    reasons.append("商路/贸易条件顺手（补给充足）")
+                else:
+                    feasibility += 1.0
+            elif tag in ("glade", "relic"):
+                if snap.season == 2 and is_timed:
+                    feasibility -= 4.5
+                    reasons.append("⚠️ 风暴期限时开空地压力大")
+                else:
+                    feasibility += 3.5 if (snap.year <= 2 or not is_timed) else 1.5
+                    reasons.append("开危险空地/解事件常规路线可顺带完成")
+            elif tag == "need_resolve":
+                if "Resolve" in otype:
+                    active_hits = [r for r in ob_races if r in sctx["active_species"]]
+                    best_gap = min((sctx["species_gaps"].get(r, 15.0) for r in active_hits), default=10.0)
+                    if best_gap <= 5.5:
+                        feasibility += 5.0
+                        reasons.append("🎯 目标种族满意度已接近达标线")
+                    elif best_gap > 12.0 and is_timed:
+                        feasibility -= 5.5
+                        reasons.append("⚠️ 限时满意度要求距当前缺口较大")
+                elif "institution" not in sctx["built_cats"]:
+                    feasibility -= 6.5 if is_timed else 3.5
+                    reasons.append("⚠️ 需服务建筑或高级补给，当前尚未建成")
+                else:
+                    feasibility += 3.0
+            elif tag == "blight":
+                if sctx["blight_active"]:
+                    feasibility += 3.5
+                else:
+                    feasibility -= 3.5
+                    reasons.append("⚠️ 当前无囊肿压力，刻意刷疫腐代价高")
+            elif tag == "water_engine":
+                feasibility += 4.0 if sctx["has_rainpunk"] else -2.0
+    else:
+        # Fallback for Save.save / synthetic data without live OrderLogic
+        low_m = mname.lower()
+        if any(k in low_m for k in ("trade", "route", "amber")):
+            pick_tags.add("trade_route")
+            feasibility += 2.5 if aid == "trade_engine" else 1.0
+        if any(k in low_m for k in ("glade", "relic", "cache")):
+            pick_tags.add("glade")
+            feasibility += 2.5
+        if any(k in low_m for k in ("cyst", "blight")):
+            pick_tags.add("blight")
+            feasibility += 2.0 if sctx["blight_active"] else -2.5
+
+    # Timed EV adjustment
+    if is_timed:
+        if feasibility >= 4.0 and snap.season != 2:
+            feasibility += 3.5
+            reasons.append("⏱️ 限时高回报且条件接近就绪，抢先拿下")
+        else:
+            feasibility -= 4.0
+            t_txt = f" ({int(time_to_fail)}s)" if time_to_fail > 0 else ""
+            reasons.append(f"⏳ 限时指令{t_txt}尚缺关键条件，谨防超时失败")
+
+    # Reward valuation
+    rew_score = 0.0
+    rew_labels: list[str] = []
+    for idx, rw in enumerate(pk_rews):
+        det = pk_rew_dets[idx] if idx < len(pk_rew_dets) else None
+        lbl = str((det or {}).get("displayName") or db.t(rw))
+        rew_labels.append(lbl)
+        low = f"{rw} {lbl} {(det or {}).get('description', '')}".lower()
+        if any(k in low for k in ("parts", "零件", "hearth", "wildfire", "野火")):
+            rew_score += 5.5 if (snap.year <= 4 or snap.goods.get("[Mat Processed] Parts", 0) < 8) else 3.0
+        elif any(k in low for k in ("tool", "工具")):
+            rew_score += 6.0 if (aid == "tools_explorer" or sctx["rep_left"] <= 6.0) else 4.2
+        elif any(k in low for k in ("villager", "流民", "居民")):
+            rew_score += 4.5 if sctx["pop_deficit"] > 0 else (1.5 if snap.total_population < 34 else -1.0)
+        elif any(k in low for k in ("amber", "琥珀", "pack", "包")):
+            rew_score += 4.8 if (aid == "trade_engine" or snap.prestige >= 9) else 3.2
+        else:
+            eff_sc, _, _ = _score_effect_value(
+                rw, snap, db, shadow, archetype=arch, ctx=sctx, effect_detail=det,
+            )
+            rew_score += max(2.0, min(9.5, eff_sc * 0.42))
+
+    # Double-dip synergy with active orders, Seal stage & Archetype
+    synergy = 0.0
+    if pick_tags & sctx["quest_action_tags"]:
+        synergy += 3.8
+        reasons.append("🔥 一鱼多吃：与进行中指令同步推进")
+    if sctx["seal_stage_text"] and any(t in sctx["seal_stage_text"] for t in ("glade" if "glade" in pick_tags else "", "trade" if "trade_route" in pick_tags else "", "blight" if "blight" in pick_tags else "") if t):
+        synergy += 3.0
+        reasons.append("🔮 同步推进古老封印当前阶段")
+    if (aid == "trade_engine" and "trade_route" in pick_tags) or (aid == "tools_explorer" and ({"glade", "relic"} & pick_tags)) or (aid == "hostility_rainpunk" and ({"blight", "water_engine"} & pick_tags)) or (aid == "resolve_service" and "need_resolve" in pick_tags):
+        synergy += 2.5
+
+    total = round(10.0 + feasibility + rew_score + synergy, 2)
+    rew_str = "、".join(rew_labels) if rew_labels else "无额外奖励"
+    reasons.append(f"槽位#{slot_id} 奖励: {rew_str}")
+
+    return {
+        "id": mname,
+        "label": olabel,
+        "type": f"slot_{slot_id}",
+        "slot_id": slot_id,
+        "score": total,
+        "timed": is_timed,
+        "rewards": rew_labels,
+        "reasons": reasons[:4],
+    }
 
 
 def evaluate_orders(
     snap: SettlementSnapshot,
     db: GameDB,
     lp_base: dict[str, Any],
+    archetype: dict[str, Any] | None = None,
+    ctx: dict[str, Any] | None = None,
 ) -> DecisionRecommendation | None:
-    ready_orders = [o for o in snap.orders if o.picked and not o.is_failed and o.can_complete]
-    unpicked = [o for o in snap.orders if not o.picked and not o.is_failed and o.seen and o.picks]
+    arch = archetype or detect_settlement_archetype(snap, db, lp_base)
+    sctx = ctx or build_settlement_context(snap, db, lp_base, archetype=arch)
+    ready_orders = [o for o in snap.orders if o.picked and not o.is_failed and not o.completed and o.can_complete]
+    unpicked = [
+        o for o in snap.orders
+        if not o.picked and not o.is_failed and not o.completed and (o.started or o.seen) and o.picks
+    ]
 
     if not ready_orders and not unpicked:
         return None
@@ -431,57 +840,59 @@ def evaluate_orders(
     summary_parts: list[str] = []
 
     for o in ready_orders:
-        trap = imp_info["impatience_hostility_trap"] and snap.season == 2
-        status = "⚠️ 先别交！风暴期交指令降焦躁会触发敌意升级" if trap else "✅ 可立即交付（+1 声望）"
+        trap = imp_info["impatience_hostility_trap"] and (snap.season == 2 or (snap.season == 1 and snap.time_till_next_season <= 30.0))
+        status = "⚠️ 先别交！风暴期/前夕交指令降焦躁会触发敌意升级" if trap else "✅ 可立即交付（+1 声望）"
+        rew_names = [
+            str(rd.get("displayName") or db.t(str(rd.get("id") or "")))
+            for rd in (o.reward_details or [])
+        ] or [db.t(r) for r in o.rewards]
+        olabel = o.display_name or db.t(o.model)
         options.append({
             "id": o.model,
-            "label": db.t(o.model),
+            "label": olabel,
             "type": "ready",
-            "score": 5.0 if trap else 25.0,
-            "reasons": [status, f"奖励: {', '.join(db.t(r) for r in o.rewards)}"],
+            "score": 5.0 if trap else 32.0,
+            "reasons": [status, f"奖励: {', '.join(rew_names) or '声望 +1'}"],
         })
         if trap:
-            summary_parts.append(f"暂停交付 {db.t(o.model)}（防降焦躁跳敌意）")
+            summary_parts.append(f"暂停交付 {olabel}（防降焦躁跳敌意）")
         else:
-            summary_parts.append(f"立即交付 {db.t(o.model)}")
+            summary_parts.append(f"立即交付 {olabel}")
 
+    # Per-slot A vs B comparison
+    slot_winners: list[dict[str, Any]] = []
     for o in unpicked:
-        # Score each pick inside this order slot
-        for pk in o.picks:
-            mname = str(pk.get("model", ""))
-            rews = [str(r) for r in (pk.get("rewards") or [])]
-            sc = 10.0
-            reasons: list[str] = []
-            # Reward value
-            for rw in rews:
-                low = rw.lower()
-                if "parts" in low or "tools" in low or "hearth" in low:
-                    sc += 4.5
-                elif "villager" in low:
-                    sc += 2.5 if snap.total_population < 22 else 1.0
-                else:
-                    sc += 2.0
-            # Timed order penalty
-            if o.should_be_failable or "timed" in mname.lower():
-                sc -= 2.5
-                reasons.append("限时指令：需确保可按时交付")
-            reasons.append(f"槽位#{o.id} 奖励: {', '.join(rews)}")
-            options.append({
-                "id": mname,
-                "label": db.t(mname),
-                "type": f"slot_{o.id}",
-                "score": round(sc, 2),
-                "reasons": reasons,
-            })
+        slot_cands = [
+            _score_order_pick(pk, o.id, o.should_be_failable, snap, db, lp_base, arch, sctx)
+            for pk in o.picks
+        ]
+        slot_cands.sort(key=lambda x: -x["score"])
+        if not slot_cands:
+            continue
+        winner = slot_cands[0]
+        winner["slot_best"] = True
+        if len(slot_cands) > 1:
+            runner = slot_cands[1]
+            diff = round(winner["score"] - runner["score"], 1)
+            winner["reasons"].insert(0, f"⭐ 槽位#{o.id} 优选（领先备选【{runner['label']}】+{diff} 分）")
+            runner["reasons"].insert(0, f"槽位#{o.id} 备选（落后首选 -{diff} 分）")
+        else:
+            winner["reasons"].insert(0, f"⭐ 槽位#{o.id} 唯一可选")
+        slot_winners.append(winner)
+        options.extend(slot_cands)
 
-    options.sort(key=lambda x: -x["score"])
+    for w in slot_winners:
+        summary_parts.append(f"槽位#{w['slot_id']} 选【{w['label']}】")
+
+    options.sort(key=lambda x: (0 if x.get("type") == "ready" else (1 if x.get("slot_best") else 2), -x["score"]))
     best = options[0]
     return DecisionRecommendation(
         category="orders",
         title="女王指令 / Queen's Orders",
         best_option=best["label"],
         action_summary="；".join(summary_parts) if summary_parts else f"优先关注 {best['label']}",
-        options=options[:8],
+        options=options[:10],
+        meta={"ready_count": len(ready_orders), "unpicked_slots": len(unpicked)},
     )
 
 
@@ -589,11 +1000,13 @@ def _evaluate_trader_buys(
     arch: dict[str, Any],
     amber: int,
     a_scale: float,
+    ctx: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], list[tuple[float, float, float, str]]]:
     """Evaluate all 6 Trader BUY categories: Perks, Tools, Resolve Push, Orders/Events/Build, Workshop Inputs, Rescue."""
     buy_items: list[dict[str, Any]] = []
     buy_targets: list[tuple[float, float, float, str]] = []  # (roi, target_cost_amber, buy_val, label)
 
+    sctx = ctx or build_settlement_context(snap, db, archetype=arch)
     aid = arch["primary"]["id"]
     rep_left = max(0.5, float(snap.reputation_to_win) - snap.reputation)
     food_sec = food_runway_seconds(snap, db)
@@ -603,8 +1016,8 @@ def _evaluate_trader_buys(
 
     avail_service_needs: set[str] = set()
     workshop_inputs: dict[str, list[str]] = {}
-    relic_missing = collect_active_relic_missing_goods(snap, db)
-    seal_goods = collect_active_seal_goods(snap, db)
+    relic_missing = sctx.get("relic_missing_map") or collect_active_relic_missing_goods(snap, db)
+    seal_goods = sctx.get("seal_goods") or collect_active_seal_goods(snap, db)
     for b in snap.buildings:
         binfo = db.get_building(b.model)
         if b.category == "institution":
@@ -621,9 +1034,10 @@ def _evaluate_trader_buys(
                                 if blbl not in workshop_inputs[gn]:
                                     workshop_inputs[gn].append(blbl)
 
-    order_needs: set[str] = set()
+    order_missing_map = sctx.get("order_missing_map") or {}
+    order_needs: set[str] = set(order_missing_map.keys())
     for o in snap.orders:
-        if o.picked and not o.is_failed and not o.can_complete:
+        if o.picked and not o.is_failed and not o.can_complete and not o.completed:
             om = o.model.lower()
             for gid, gm in db.all_goods().items():
                 en = gm.get("en", "").lower()
@@ -652,7 +1066,10 @@ def _evaluate_trader_buys(
         eid, price = _parse_trader_effect(eff_raw)
         if not eid:
             continue
-        eff_score, eff_reasons, _ = _score_effect_value(eid, snap, db, shadow, archetype=arch)
+        det = eff_raw if isinstance(eff_raw, dict) else None
+        eff_score, eff_reasons, _ = _score_effect_value(
+            eid, snap, db, shadow, archetype=arch, ctx=sctx, effect_detail=det,
+        )
         if eff_score >= 9.0:
             roi = (eff_score - 4.0) / max(4.0, price)
             lbl = f"[买入特性] {db.t(eid)} (约 {price:.0f} 琥珀)"
@@ -707,13 +1124,15 @@ def _evaluate_trader_buys(
                         tag = "[买入补满意度]"
                         reasons = [f"匹配 {mpop} 名居民需求（当前库存储备偏少：{stock}）"]
 
-        if gname in order_needs and stock < 15:
-            rec_qty = min(amt, max(6, 15 - stock))
-            val = 12.5
-            if val > best_val:
-                best_val = val
-                tag = "[买入交指令]"
-                reasons = [f"加速完成进行中女王指令拿 +1 声望（补 {rec_qty} 个约 {rec_qty * buy_px:.1f} 琥珀）"]
+        if gname in order_needs:
+            miss_qty = int((order_missing_map.get(gname) or {}).get("missing", max(0, 15 - stock)))
+            if miss_qty > 0:
+                rec_qty = min(amt, max(2, miss_qty))
+                val = 15.5 if (order_missing_map.get(gname) or {}).get("urgent") else 14.5
+                if val > best_val:
+                    best_val = val
+                    tag = "[买入交指令]"
+                    reasons = [f"加速完成进行中女王指令拿 +1 声望（补 {rec_qty} 个约 {rec_qty * buy_px:.1f} 琥珀）"]
 
         if gname in relic_missing:
             rm_info = relic_missing[gname]
@@ -801,6 +1220,7 @@ def evaluate_trade(
     db: GameDB,
     lp_base: dict[str, Any],
     archetype: dict[str, Any] | None = None,
+    ctx: dict[str, Any] | None = None,
 ) -> DecisionRecommendation | None:
     """Difficulty-, Biome-, Archetype-, Reserve-aware Trade & 2-Ply Visiting Trader evaluator."""
     arch = archetype or detect_settlement_archetype(snap, db, lp_base)
@@ -859,7 +1279,7 @@ def evaluate_trade(
 
     # 2. Visiting Trader — Ply 2: Evaluate all 6 BUY categories + compute combo targets
     if snap.trader.present:
-        buy_items, buy_targets = _evaluate_trader_buys(snap, db, shadow, arch, amber, a_scale)
+        buy_items, buy_targets = _evaluate_trader_buys(snap, db, shadow, arch, amber, a_scale, ctx=ctx)
         items.extend(buy_items)
 
         # Determine Amber Marginal Utility from immediate tactical sinks (unaffordable high-ROI buys + P19 tax)

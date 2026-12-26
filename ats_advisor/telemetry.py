@@ -458,16 +458,21 @@ def parse_save_dict(
     for o in (s.get("orders") or {}).get("currentOrders") or []:
         if not isinstance(o, dict):
             continue
+        omodel = str(o.get("model") or "")
         orders.append(
             OrderInfo(
                 id=int(o.get("id", 0)),
-                model=str(o.get("model", "")),
-                tier=str(o.get("tierModel", "")),
+                model=omodel,
+                tier=str(o.get("tierModel") or ""),
                 picked=bool(o.get("picked", False)),
                 is_failed=bool(o.get("isFailed", False)),
                 should_be_failable=bool(o.get("shouldBeFailable", False)),
                 time_left=float(o.get("timeLeft", 0.0)),
                 can_complete=False,
+                seen=bool(o.get("seen", False)),
+                started=bool(o.get("started", False)),
+                completed=bool(o.get("completed", False)),
+                display_name=omodel,
                 rewards=[str(r) for r in (o.get("rewards") or [])],
                 picks=list(o.get("picks") or []),
             )
@@ -761,25 +766,40 @@ def parse_live_dto(dto: dict[str, Any], db: GameDB, meta: dict[str, Any] | None 
     cs = dto.get("cornerstones") or {}
     cs_picks_raw = cs.get("currentPicks") or []
     cs_options = [str(x) for x in cs_picks_raw[0].get("options", [])] if cs_picks_raw and isinstance(cs_picks_raw[0], dict) else []
+    cs_meta = dto.get("cornerstoneMeta") or {}
+    cs_details_raw = dto.get("cornerstoneDetails") or {}
     cs_pick = CornerstonePickState(
         options=cs_options,
         rerolls_left=int(cs.get("rerollsLeft", 0)),
         declines_used=int(cs.get("declinesUsed", 0)),
         active_cornerstones=[str(x) for x in (cs.get("activeCornerstones") or [])],
+        option_details={str(k): dict(v) for k, v in cs_details_raw.items() if isinstance(v, dict)},
+        active_details=[dict(x) for x in (dto.get("activeCornerstoneDetails") or []) if isinstance(x, dict)],
+        decline_payoff_amount=int(cs_meta.get("declinePayoffAmount", 0) or 0),
+        decline_payoff_good=str(cs_meta.get("declinePayoffGood") or ""),
+        can_extend=bool(cs_meta.get("canExtend", False)),
     )
 
     orders = [
         OrderInfo(
             id=int(o.get("id", 0)),
-            model=str(o.get("model", "")),
-            tier=str(o.get("tierModel", "")),
+            model=str(o.get("model") or ""),
+            tier=str(o.get("tierModel") or ""),
             picked=bool(o.get("picked", False)),
             is_failed=bool(o.get("isFailed", False)),
             should_be_failable=bool(o.get("shouldBeFailable", False)),
             time_left=float(o.get("timeLeft", 0.0)),
             can_complete=bool(o.get("canComplete", False)),
+            seen=bool(o.get("seen", True)),
+            started=bool(o.get("started", False)),
+            completed=bool(o.get("completed", False)),
+            display_name=str(o.get("displayName") or o.get("model") or ""),
+            can_be_failed=bool(o.get("canBeFailed", False)),
+            time_to_fail=float(o.get("timeToFail", 0.0) or 0.0),
+            objectives=[dict(ob) for ob in (o.get("objectives") or []) if isinstance(ob, dict)],
             rewards=[str(r) for r in (o.get("rewards") or [])],
-            picks=list(o.get("picks") or []),
+            reward_details=[dict(rd) for rd in (o.get("rewardDetails") or []) if isinstance(rd, dict)],
+            picks=[dict(pk) for pk in (o.get("resolvedPicks") or o.get("picks") or []) if isinstance(pk, dict)],
         )
         for o in (dto.get("orders") or []) if isinstance(o, dict)
     ]

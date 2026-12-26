@@ -396,14 +396,23 @@ def compute_strategic_reserves(
             if ref:
                 species_need_pops[ref] = species_need_pops.get(ref, 0) + sp.population
 
-    order_need_goods: set[str] = set()
+    order_need_amounts: dict[str, int] = {}
     for o in snap.orders:
-        if o.picked and not o.is_failed and not o.can_complete:
+        if o.picked and not o.is_failed and not o.can_complete and not o.completed:
+            for obj in (o.objectives or []):
+                if obj.get("completed"):
+                    continue
+                gname = str(obj.get("goodName") or "")
+                if gname:
+                    req = int(obj.get("goodAmount", 0) or 0)
+                    cur = int(obj.get("currentAmount", 0) or 0)
+                    need_amt = max(1, req - cur) if req > 0 else 15
+                    order_need_amounts[gname] = max(order_need_amounts.get(gname, 0), need_amt)
             om = o.model.lower()
             for gid, gm in db.all_goods().items():
                 en = gm.get("en", "").lower()
                 if en and len(en) > 3 and en in om:
-                    order_need_goods.add(gid)
+                    order_need_amounts[gid] = max(order_need_amounts.get(gid, 0), 15)
     seal_need_goods = collect_active_seal_goods(snap, db)
 
     p6_build = mods["building_cost_mult"]
@@ -511,8 +520,8 @@ def compute_strategic_reserves(
         if (cat == "Needs" or g.startswith("[Needs] ")) and g in species_need_pops:
             reserve = max(reserve, int(round(species_need_pops[g] * 2.0)))
             reasons.append("匹配居民衣物/服务需求")
-        if g in order_need_goods:
-            reserve += 15
+        if g in order_need_amounts:
+            reserve += order_need_amounts[g]
             reasons.append("进行中女王指令所需物资")
         if g in seal_need_goods:
             reserve += 15
@@ -969,3 +978,212 @@ def collect_active_seal_goods(snap: SettlementSnapshot, db: GameDB) -> set[str]:
         if (en and len(en) > 3 and en in joined_low) or (zh and len(zh) >= 2 and zh in joined_low):
             matched.add(gid)
     return matched
+
+
+def collect_active_order_goods(
+    snap: SettlementSnapshot,
+    db: GameDB,
+) -> dict[str, dict[str, Any]]:
+    """Return missing goods required by currently active picked Queen's Orders."""
+    missing_map: dict[str, dict[str, Any]] = {}
+    for o in snap.orders:
+        if not o.picked or o.is_failed or o.completed or o.can_complete:
+            continue
+        olbl = o.display_name or db.t(o.model)
+        urgent = bool((o.should_be_failable or o.can_be_failed) and 0.0 < o.time_left <= 240.0)
+        for obj in (o.objectives or []):
+            if obj.get("completed"):
+                continue
+            gn = str(obj.get("goodName") or "")
+            if not gn:
+                continue
+            req = int(obj.get("goodAmount", 0) or 0)
+            cur = int(obj.get("currentAmount", 0) or 0)
+            stock = int(snap.goods.get(gn, 0))
+            miss = max(0, req - max(cur, stock)) if req > 0 else 0
+            if miss > 0:
+                prev = missing_map.get(gn)
+                if prev is None or miss > prev["missing"]:
+                    missing_map[gn] = {"missing": miss, "order": olbl, "urgent": urgent}
+    return missing_map
+
+
+_ORDER_LOGIC_TAG_MAP: dict[str, str] = {
+    "Good": "good",
+    "TradeRouteFinished": "trade_route",
+    "TradeRouteWithMinValueFinished": "trade_route",
+    "TradeRouteFinishedWithAmount": "trade_route",
+    "TradeTownStandingLeveledUp": "trade_route",
+    "TraderValueSold": "trade_route",
+    "TraderTransactionValue": "trade_route",
+    "TraderMerchandiseBought": "trade_route",
+    "GoodSold": "trade_route",
+    "GladeDiscovery": "glade",
+    "GladeDiscoveryInTime": "glade",
+    "RelicResolved": "relic",
+    "RelicResolvedWithReward": "relic",
+    "RelicsResolvedInTime": "relic",
+    "CystsAmount": "blight",
+    "CystsRemoved": "blight",
+    "CystsBurnedInYear": "blight",
+    "WaterUsed": "water_engine",
+    "EnginesAmount": "water_engine",
+    "EnginesConnected": "water_engine",
+    "EnginesLevelForTime": "water_engine",
+    "NeedServed": "need_resolve",
+    "NeedSatisfiedForTime": "need_resolve",
+    "NeedsCategoryServed": "need_resolve",
+    "NeedsCategorySatisfiedForTime": "need_resolve",
+    "RaceResolveForTime": "need_resolve",
+    "DynamicRaceResolveForTime": "need_resolve",
+    "HostilityBelowForTime": "hostility_low",
+    "BuildingConstruction": "building",
+    "BuildingOwning": "building",
+    "UpgradedBuildingOwned": "building",
+    "DecorationTypeOwning": "building",
+    "NoNaturalResourceDepletedForTime": "no_deplete",
+    "GoodSacraficed": "sacrifice",
+    "HubLeveledUp": "hub",
+}
+
+
+def build_settlement_context(
+    snap: SettlementSnapshot,
+    db: GameDB,
+    lp_base: dict[str, Any] | None = None,
+    archetype: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Assemble unified 8-way settlement context for cross-system evaluators."""
+    bprof = biome_resource_profile(snap.biome, db)
+    mods = prestige_modifiers(snap.prestige)
+
+    available_deposits: set[str] = set()
+    for gl in snap.discovered_glades:
+        available_deposits.update(gl.deposits or [])
+        available_deposits.update(gl.ore or [])
+        available_deposits.update(gl.lakes or [])
+        available_deposits.update(gl.springs or [])
+
+    active_species = {r: sp for r, sp in snap.species.items() if sp.population > 0}
+    all_races = set((db.db.get("races") or {}).keys())
+    absent_species = all_races - set(active_species.keys())
+
+    species_gaps: dict[str, float] = {}
+    close_to_rep_species: list[str] = []
+    low_resolve_species: list[str] = []
+    species_needs: set[str] = set()
+    for rname, sp in active_species.items():
+        gap = round(float(sp.min_resolve_for_rep) - float(sp.target_resolve), 1)
+        species_gaps[rname] = gap
+        if -2.0 <= gap <= 6.5:
+            close_to_rep_species.append(rname)
+        if sp.target_resolve < 7.0:
+            low_resolve_species.append(rname)
+        for nid in db.get_race(rname).get("needs") or []:
+            ref = db.get_need(nid).get("referenceGood")
+            if ref:
+                species_needs.add(ref)
+
+    t_min = int((archetype or {}).get("target_pop_min") or ((archetype or {}).get("primary") or {}).get("target_pop", (20, 32))[0])
+    pop_deficit = max(0, t_min - snap.total_population)
+
+    built_or_unlocked = {b.model for b in snap.buildings} | set(snap.unlocked_buildings)
+    built_cats = {b.category for b in snap.buildings}
+    has_farm = ("farm" in built_cats) or any(
+        any(f in b for f in ("Small Farm", "Plantation", "Herb Garden", "Forester"))
+        for b in built_or_unlocked
+    )
+    has_rainpunk = any(b.rainpunk_unlocked or any(lv > 0 for lv in b.engines) for b in snap.buildings)
+
+    producible_goods: set[str] = set()
+    for a in (lp_base or {}).get("assignments", []):
+        if not a.get("is_candidate") and float(a.get("recommended_workers", 0.0) or 0.0) > 0.0:
+            og = str(a.get("output_good") or "")
+            if og:
+                producible_goods.add(og)
+    for b in snap.buildings:
+        for rec in db.get_building(b.model).get("recipes") or []:
+            if isinstance(rec, dict):
+                og = str(rec.get("producedGood") or "")
+                if og:
+                    producible_goods.add(og)
+
+    active_cs_ids = list(snap.cornerstone_pick.active_cornerstones or [])
+    cs_chunks: list[str] = []
+    for cid in active_cs_ids:
+        em = db.get_effect(cid)
+        cs_chunks.extend([cid, str(em.get("en", "")), str(em.get("desc_en", "")), str(em.get("zh", "")), str(em.get("desc_zh", ""))])
+    for det in (snap.cornerstone_pick.active_details or []):
+        cs_chunks.extend([str(det.get("id", "")), str(det.get("displayName", "")), str(det.get("description", ""))])
+    active_cs_text = " ".join(cs_chunks).lower()
+
+    order_missing = collect_active_order_goods(snap, db)
+    relic_missing = collect_active_relic_missing_goods(snap, db)
+    seal_goods = collect_active_seal_goods(snap, db)
+    quest_good_demands: dict[str, dict[str, Any]] = {}
+    for gn in set(order_missing.keys()) | set(relic_missing.keys()) | seal_goods:
+        quest_good_demands[gn] = {
+            "order_missing": int((order_missing.get(gn) or {}).get("missing", 0)),
+            "relic_missing": int((relic_missing.get(gn) or {}).get("missing", 0)),
+            "seal": gn in seal_goods,
+        }
+
+    quest_action_tags: set[str] = set()
+    active_orders = [o for o in snap.orders if o.picked and not o.is_failed and not o.completed]
+    for o in active_orders:
+        for obj in (o.objectives or []):
+            if obj.get("completed"):
+                continue
+            tag = _ORDER_LOGIC_TAG_MAP.get(str(obj.get("type") or ""))
+            if tag:
+                quest_action_tags.add(tag)
+
+    seal_stage_text = ""
+    if snap.seal and snap.seal.is_sealed_biome and not snap.seal.is_seal_completed:
+        idx = snap.seal.active_stage_index
+        if 0 <= idx < len(snap.seal.stages):
+            st_obj = snap.seal.stages[idx]
+            chunks = [str(opt.get("name", "")) + " " + str(opt.get("description", "")) for opt in (st_obj.get("options") or [])]
+            seal_stage_text = " ".join(chunks).lower()
+
+    unpicked_order_slots = sum(
+        1 for o in snap.orders
+        if not o.picked and not o.is_failed and not o.completed and (o.started or o.seen) and o.picks
+    )
+
+    return {
+        "biome": snap.biome,
+        "biome_profile": bprof,
+        "available_deposits": available_deposits,
+        "prestige": snap.prestige,
+        "mods": mods,
+        "hostility_level": snap.hostility.level,
+        "is_storm_or_high_hostility": snap.season == 2 or snap.hostility.level >= 2,
+        "blight_active": bool(snap.blight.active_cysts > 0 or snap.blight.is_blight_active or (mods["periodic_cysts"] and snap.year >= 2)),
+        "total_pop": snap.total_population,
+        "active_species": active_species,
+        "absent_species": absent_species,
+        "species_gaps": species_gaps,
+        "close_to_rep_species": close_to_rep_species,
+        "low_resolve_species": low_resolve_species,
+        "species_needs": species_needs,
+        "pop_deficit": pop_deficit,
+        "built_or_unlocked": built_or_unlocked,
+        "built_cats": built_cats,
+        "has_farm": has_farm,
+        "has_rainpunk": has_rainpunk,
+        "producible_goods": producible_goods,
+        "active_cs_ids": active_cs_ids,
+        "active_cs_text": active_cs_text,
+        "quest_good_demands": quest_good_demands,
+        "quest_action_tags": quest_action_tags,
+        "rep_left": max(0.0, float(snap.reputation_to_win) - float(snap.reputation)),
+        "is_sealed": bool(snap.seal and snap.seal.is_sealed_biome),
+        "seal_stage_text": seal_stage_text,
+        "amber_stock": int(snap.goods.get("[Valuable] Amber", 0)),
+        "active_orders": active_orders,
+        "order_missing_map": order_missing,
+        "relic_missing_map": relic_missing,
+        "seal_goods": seal_goods,
+        "unpicked_order_slots": unpicked_order_slots,
+    }

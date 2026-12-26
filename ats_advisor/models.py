@@ -71,7 +71,14 @@ class OrderInfo:
     time_left: float
     can_complete: bool
     seen: bool = True
+    started: bool = False
+    completed: bool = False
+    display_name: str = ""
+    can_be_failed: bool = False
+    time_to_fail: float = 0.0
+    objectives: list[dict[str, Any]] = field(default_factory=list)
     rewards: list[str] = field(default_factory=list)
+    reward_details: list[dict[str, Any]] = field(default_factory=list)
     picks: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -90,6 +97,11 @@ class CornerstonePickState:
     rerolls_left: int = 0
     declines_used: int = 0
     active_cornerstones: list[str] = field(default_factory=list)
+    option_details: dict[str, dict[str, Any]] = field(default_factory=dict)
+    active_details: list[dict[str, Any]] = field(default_factory=list)
+    decline_payoff_amount: int = 0
+    decline_payoff_good: str = ""
+    can_extend: bool = False
 
 
 @dataclass

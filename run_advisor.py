@@ -8,6 +8,13 @@ import threading
 import time
 import webbrowser
 
+for _stream in (sys.stdout, sys.stderr):
+    if _stream is not None and hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
 from ats_advisor import __app_name__, __version__
 from ats_advisor.config import AdvisorConfig, detect_lan_ips
 from ats_advisor.server import AdvisorStateHub, start_http_server_with_port_fallback
