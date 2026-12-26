@@ -327,3 +327,177 @@ def test_cross_system_linkage_order_reserves_blueprint_and_trader_buy() -> None:
     brick_buys = [o for o in tr_rec.options if o["id"] == "buy:[Mat Processed] Bricks"]
     assert len(brick_buys) == 1
     assert "买入交指令" in brick_buys[0]["label"]
+
+
+def test_order_reward_penalizes_absent_map_resource_gathering_speed() -> None:
+    db = GameDB()
+    # Royal Woodlands has NO Copper Ore / Coal / Salt mines, whereas Berries & Clay exist natively
+    snap_rw = SettlementSnapshot(
+        biome="Royal Woodlands",
+        year=2,
+        season=0,
+        species={"Human": SpeciesState(name="Human", population=8)},
+        orders=[
+            OrderInfo(
+                id=1,
+                model="",
+                tier="I",
+                picked=False,
+                seen=True,
+                started=True,
+                is_failed=False,
+                should_be_failable=False,
+                time_left=0.0,
+                can_complete=False,
+                picks=[
+                    {
+                        "model": "Ord_CopperMineReward",
+                        "displayName": "Clear 2 Glades (Mine Reward)",
+                        "objectives": [{"type": "GladeDiscovery"}],
+                        "rewards": ["Mine +30"],
+                        "rewardDetails": [{
+                            "id": "Mine +30",
+                            "displayName": "Mining Drills",
+                            "description": "Copper Ore gathering speed +30% in Mines",
+                            "effectRole": "building_speed",
+                            "targetGoods": ["[Metal] Copper Ore"],
+                            "targetBuildings": ["Mine"],
+                            "isPositive": True,
+                        }],
+                    },
+                    {
+                        "model": "Ord_BerriesReward",
+                        "displayName": "Clear 2 Glades (Berries Reward)",
+                        "objectives": [{"type": "GladeDiscovery"}],
+                        "rewards": ["Berries +1"],
+                        "rewardDetails": [{
+                            "id": "Berries +1",
+                            "displayName": "Berry Baskets",
+                            "description": "Berries production increased by +1 from gathering",
+                            "effectRole": "raw_prod_bonus",
+                            "targetGoods": ["[Food Raw] Berries"],
+                            "isPositive": True,
+                        }],
+                    },
+                ],
+            )
+        ],
+    )
+    lp = solve_settlement_lp(snap_rw, db)
+    rec = evaluate_orders(snap_rw, db, lp)
+    assert rec is not None
+    by_id = {o["id"]: o for o in rec.options}
+    assert by_id["Ord_BerriesReward"]["score"] > by_id["Ord_CopperMineReward"]["score"] + 2.5
+    assert any("失配" in r or "缺乏" in r for r in by_id["Ord_CopperMineReward"]["reasons"])
+
+
+def test_order_reward_per_min_delivery_line_not_penalized_when_absent_on_map() -> None:
+    db = GameDB()
+    # Coral Forest has NO natural Salt (primary or byproduct), so Salt 3pm is awesome while Salt +1 raw bonus is dead
+    snap = SettlementSnapshot(
+        biome="Coral Forest",
+        year=2,
+        season=0,
+        species={"Beaver": SpeciesState(name="Beaver", population=8)},
+        orders=[
+            OrderInfo(
+                id=1,
+                model="",
+                tier="I",
+                picked=False,
+                seen=True,
+                started=True,
+                is_failed=False,
+                should_be_failable=False,
+                time_left=0.0,
+                can_complete=False,
+                picks=[
+                    {
+                        "model": "Ord_SaltDelivery",
+                        "displayName": "Trade Goods (Salt Delivery)",
+                        "objectives": [{"type": "TradeRouteFinished"}],
+                        "rewards": ["Salt 3pm"],
+                        "rewardDetails": [{
+                            "id": "Salt 3pm",
+                            "displayName": "Salt Delivery Line",
+                            "description": "每分钟产出 3 盐",
+                            "effectRole": "per_min_grant",
+                            "targetGoods": ["[Mat Raw] Salt"],
+                            "isPositive": True,
+                        }],
+                    },
+                    {
+                        "model": "Ord_SaltGatherBonus",
+                        "displayName": "Trade Goods (Salt Gathering Speed)",
+                        "objectives": [{"type": "TradeRouteFinished"}],
+                        "rewards": ["Salt +1"],
+                        "rewardDetails": [{
+                            "id": "Salt +1",
+                            "displayName": "Salt Spades",
+                            "description": "盐采集速度提高 +25%，产量 +1",
+                            "effectRole": "raw_prod_bonus",
+                            "targetGoods": ["[Mat Raw] Salt"],
+                            "isPositive": True,
+                        }],
+                    },
+                ],
+            )
+        ],
+    )
+    lp = solve_settlement_lp(snap, db)
+    rec = evaluate_orders(snap, db, lp)
+    assert rec is not None
+    by_id = {o["id"]: o for o in rec.options}
+    assert by_id["Ord_SaltDelivery"]["score"] > by_id["Ord_SaltGatherBonus"]["score"] + 3.5
+    assert not any("失配" in r or "缺乏" in r for r in by_id["Ord_SaltDelivery"]["reasons"])
+
+
+def test_cornerstone_absent_map_resource_loses_to_decline_and_live_biome_override() -> None:
+    db = GameDB()
+    # Coral Forest has NO natural Salt (neither primary nor byproduct nor farmable): loses to +10 Amber decline
+    cs_state = CornerstonePickState(
+        options=["CS_SaltGather"],
+        decline_payoff_amount=10,
+        option_details={
+            "CS_SaltGather": {
+                "id": "CS_SaltGather",
+                "displayName": "Deep Salt",
+                "description": "Salt gathering speed +50% and +1 yield",
+                "effectRole": "raw_prod_bonus",
+                "targetGoods": ["[Mat Raw] Salt"],
+                "isPositive": True,
+            }
+        },
+    )
+    snap_absent = SettlementSnapshot(
+        biome="Coral Forest",
+        year=2,
+        species={"Human": SpeciesState(name="Human", population=8)},
+        cornerstone_pick=cs_state,
+    )
+    lp_a = solve_settlement_lp(snap_absent, db)
+    rec_a = evaluate_cornerstones(snap_absent, db, lp_a)
+    assert rec_a is not None
+    assert rec_a.options[0]["is_decline"] is True
+    by_id_a = {o["id"]: o for o in rec_a.options}
+    assert any("缺乏" in r for r in by_id_a["CS_SaltGather"]["reasons"])
+
+    # When live biome_resources reports Salt in oreGoods, the same cornerstone jumps above Decline
+    snap_present = SettlementSnapshot(
+        biome="Coral Forest",
+        year=2,
+        species={"Human": SpeciesState(name="Human", population=8)},
+        cornerstone_pick=cs_state,
+        biome_resources={
+            "id": "Coral Forest",
+            "treeGoods": ["[Mat Raw] Wood"],
+            "depositGoods": ["[Mat Raw] Stone"],
+            "oreGoods": ["[Crafting] Coal", "[Mat Raw] Salt"],
+            "hasFertileSoil": True,
+        },
+    )
+    lp_p = solve_settlement_lp(snap_present, db)
+    rec_p = evaluate_cornerstones(snap_present, db, lp_p)
+    assert rec_p is not None
+    assert rec_p.options[0]["id"] == "CS_SaltGather"
+

@@ -64,8 +64,12 @@ def print_cli_report(payload: dict) -> None:
     print("🎯 抉择推荐:")
     for d in rep.get("decisions") or []:
         print(f"  [{d['category']}] {d['title']}: {d['action_summary']}")
+        arch_sum = (d.get("meta") or {}).get("archetype_summary")
+        if arch_sum:
+            print(f"     🧭 {arch_sum}")
         for idx, opt in enumerate((d.get("options") or [])[:3]):
-            print(f"     #{idx+1} {opt['label']} (分={opt['score']}): {'; '.join(opt.get('reasons', []))}")
+            atags = f" [{' '.join(opt['archetype_tags'])}]" if opt.get("archetype_tags") else ""
+            print(f"     #{idx+1} {opt['label']}{atags} (分={opt['score']}): {'; '.join(opt.get('reasons', []))}")
     print("-" * 72)
     lp = rep.get("workforce_plan") or {}
     print(f"⚙️ LP 最优派工 ({lp.get('assigned_total')}/{lp.get('available_workers')}人, 耗时{rep.get('diagnostics',{}).get('elapsed_ms')}ms):")

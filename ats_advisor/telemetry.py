@@ -85,11 +85,12 @@ def _parse_buildings_from_dict(
     bstate: dict[str, Any],
     goods_map: dict[str, int],
     game_time: float = 0.0,
-) -> tuple[list[BuildingInstance], list[int], float, list[RelicInfo]]:
+) -> tuple[list[BuildingInstance], list[int], float, list[RelicInfo], list[str]]:
     instances: list[BuildingInstance] = []
     hub_levels: list[int] = []
     burning_left = 0.0
     active_relics: list[RelicInfo] = []
+    under_construction: list[str] = []
 
     def count_workers(arr: Any) -> int:
         if not isinstance(arr, list):
@@ -125,6 +126,9 @@ def _parse_buildings_from_dict(
             if not isinstance(item, dict):
                 continue
             if item.get("finished") is False:
+                uc_model = str(item.get("model", ""))
+                if uc_model:
+                    under_construction.append(uc_model)
                 continue
             workers = item.get("workers") or []
             wcount = count_workers(workers)
@@ -187,7 +191,7 @@ def _parse_buildings_from_dict(
         )
         active_relics.append(ri)
 
-    return instances, hub_levels, burning_left, active_relics
+    return instances, hub_levels, burning_left, active_relics, under_construction
 
 
 def _parse_live_relics(raw_relics: Any) -> list[RelicInfo]:
@@ -369,7 +373,7 @@ def parse_save_dict(
     # Buildings
     bstate = s.get("buildings") or {}
     gtime_val = float(eng.get("time", 0.0))
-    instances, hub_levels, burning_left, active_relics = _parse_buildings_from_dict(bstate, goods_map, game_time=gtime_val)
+    instances, hub_levels, burning_left, active_relics, under_construction = _parse_buildings_from_dict(bstate, goods_map, game_time=gtime_val)
     seal_info = _parse_seal_from_save(s, bstate, str(cond.get("biomeName", "")), db)
     total_active_cysts = 0
     hearth_corruption = 0.0
@@ -498,14 +502,17 @@ def parse_save_dict(
     vis = tr.get("visit")
     trader_state = TraderVisitState()
     if isinstance(vis, dict) and vis.get("trader"):
+        tname_str = str(vis.get("trader", ""))
         tgoods = {x["name"]: int(x.get("amount", 0)) for x in (vis.get("goods") or []) if isinstance(x, dict) and "name" in x}
+        tdesired = list(((db.db.get("traders") or {}).get(tname_str) or {}).get("desiredGoods") or [])
         trader_state = TraderVisitState(
             present=float(vis.get("travelProgress", 0.0)) >= 0.999,
-            trader=str(vis.get("trader", "")),
+            trader=tname_str,
             travel_progress=float(vis.get("travelProgress", 0.0)),
             arrival_time=float(vis.get("arrivalTime", 0.0)),
             goods=tgoods,
             offered_effects=list(vis.get("offeredEffects") or []),
+            desired_goods=tdesired,
         )
     routes: list[TradeRouteOffer] = []
     for town in tr.get("tradeTowns") or []:
@@ -657,6 +664,7 @@ def parse_save_dict(
         hearth_burning_time_left=burning_left,
         embarkation=embark,
         seal=seal_info,
+        under_construction=under_construction,
     )
 
 
@@ -711,7 +719,7 @@ def parse_live_dto(dto: dict[str, Any], db: GameDB, meta: dict[str, Any] | None 
 
     bstate = dto.get("buildings") or {}
     cal_gtime = float(cal.get("gameTime", 0.0))
-    instances, hub_levels, burning_left, active_relics = _parse_buildings_from_dict(bstate, goods_map, game_time=cal_gtime)
+    instances, hub_levels, burning_left, active_relics, under_construction = _parse_buildings_from_dict(bstate, goods_map, game_time=cal_gtime)
     if isinstance(dto.get("liveRelics"), list):
         active_relics = _parse_live_relics(dto.get("liveRelics"))
     seal_info = _parse_live_seal(dto.get("seal"))
@@ -818,13 +826,18 @@ def parse_live_dto(dto: dict[str, Any], db: GameDB, meta: dict[str, Any] | None 
     vis = tr.get("visit")
     trader_state = TraderVisitState()
     if isinstance(vis, dict) and vis.get("trader"):
+        tname_str = str(vis.get("trader", ""))
+        tdesired = [str(x) for x in (dto.get("traderDesiredGoods") or []) if x]
+        if not tdesired:
+            tdesired = list(((db.db.get("traders") or {}).get(tname_str) or {}).get("desiredGoods") or [])
         trader_state = TraderVisitState(
             present=float(vis.get("travelProgress", 0.0)) >= 0.999,
-            trader=str(vis.get("trader", "")),
+            trader=tname_str,
             travel_progress=float(vis.get("travelProgress", 0.0)),
             arrival_time=float(vis.get("arrivalTime", 0.0)),
             goods={x["name"]: int(x.get("amount", 0)) for x in (vis.get("goods") or []) if isinstance(x, dict) and "name" in x},
             offered_effects=list(vis.get("offeredEffects") or []),
+            desired_goods=tdesired,
         )
     routes: list[TradeRouteOffer] = []
     for town in tr.get("tradeTowns") or []:
@@ -913,6 +926,8 @@ def parse_live_dto(dto: dict[str, Any], db: GameDB, meta: dict[str, Any] | None 
         hearth_burning_time_left=burning_left,
         embarkation=parse_embarkation(meta, db) if meta else None,
         seal=seal_info,
+        biome_resources=dict(dto.get("biomeResources") or {}),
+        under_construction=under_construction,
     )
 
 

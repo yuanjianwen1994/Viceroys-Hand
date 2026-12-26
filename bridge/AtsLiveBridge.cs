@@ -134,7 +134,7 @@ namespace AtsLiveBridge
     public sealed class BridgeBehaviour : MonoBehaviour
     {
         private const int Port = 27182;
-        private const string BridgeVersion = "1.4.0";
+        private const string BridgeVersion = "1.6.0";
         private static readonly JsonSerializerSettings SafeJsonSettings = new JsonSerializerSettings
         {
             ReferenceLoopHandling = ReferenceLoopHandling.Ignore,
@@ -717,7 +717,7 @@ namespace AtsLiveBridge
                     foreach (var e in settings.effects)
                     {
                         if (e == null) continue;
-                        effects[e.Name] = new Dictionary<string, object>
+                        var ed = new Dictionary<string, object>
                         {
                             { "id", e.Name },
                             { "displayName", e.DisplayName },
@@ -726,9 +726,102 @@ namespace AtsLiveBridge
                             { "isPositive", e.IsPositive },
                             { "tradingBuyValue", e.tradingBuyValue }
                         };
+                        PopulateEffectMeta(e, ed);
+                        effects[e.Name] = ed;
                     }
                 }
                 db["effects"] = effects;
+
+                // Biomes
+                var biomes = new Dictionary<string, object>();
+                if (settings.biomes != null)
+                {
+                    foreach (var bm in settings.biomes)
+                    {
+                        if (bm == null) continue;
+                        var bdict = SerializeBiomeResources(bm);
+                        if (bdict != null) biomes[bm.Name] = bdict;
+                    }
+                }
+                db["biomes"] = biomes;
+
+                // Traders (desiredGoods)
+                var traders = new Dictionary<string, object>();
+                if (settings.traders != null)
+                {
+                    foreach (var tm in settings.traders)
+                    {
+                        if (tm == null) continue;
+                        var des = new List<string>();
+                        if (tm.desiredGoods != null)
+                        {
+                            foreach (var dg in tm.desiredGoods)
+                            {
+                                if (dg != null) AddUnique(des, dg.Name);
+                            }
+                        }
+                        traders[tm.Name] = new Dictionary<string, object>
+                        {
+                            { "id", tm.Name },
+                            { "displayName", tm.displayName != null ? (tm.displayName.Text ?? tm.Name) : tm.Name },
+                            { "desiredGoods", des }
+                        };
+                    }
+                }
+                db["traders"] = traders;
+
+                // Resource Deposits, Lakes & Ore primary + byproducts
+                var deposits = new Dictionary<string, object>();
+                if (settings.ResourcesDeposits != null)
+                {
+                    foreach (var rd in settings.ResourcesDeposits)
+                    {
+                        if (rd == null) continue;
+                        var dObj = SerializeResourceDeposit(rd, "deposit");
+                        if (dObj != null) deposits[rd.Name] = dObj;
+                    }
+                }
+                if (settings.Lakes != null)
+                {
+                    foreach (var lk in settings.Lakes)
+                    {
+                        if (lk == null) continue;
+                        var lObj = SerializeResourceDeposit(lk, "lake");
+                        if (lObj != null) deposits[lk.Name] = lObj;
+                    }
+                }
+                if (settings.Ore != null)
+                {
+                    foreach (var ore in settings.Ore)
+                    {
+                        if (ore == null) continue;
+                        var extras = new List<object>();
+                        if (ore.displayExtraProducts != null)
+                        {
+                            foreach (var ep in ore.displayExtraProducts)
+                            {
+                                if (ep == null || ep.good == null) continue;
+                                extras.Add(new Dictionary<string, object>
+                                {
+                                    { "good", ep.good.Name },
+                                    { "chance", ep.chance },
+                                    { "amount", ep.amount }
+                                });
+                            }
+                        }
+                        string pGood = "";
+                        if (ore.refGood != null && ore.refGood.good != null) pGood = ore.refGood.good.Name;
+                        else if (ore.displayProduct != null && ore.displayProduct.good != null) pGood = ore.displayProduct.good.Name;
+                        deposits[ore.Name] = new Dictionary<string, object>
+                        {
+                            { "id", ore.Name },
+                            { "kind", "ore" },
+                            { "primaryGood", pGood },
+                            { "extraGoods", extras }
+                        };
+                    }
+                }
+                db["deposits"] = deposits;
 
                 // Difficulties
                 var diffs = new Dictionary<string, object>();
@@ -824,6 +917,17 @@ namespace AtsLiveBridge
                 }
             }
             catch (Exception ex) { sectionErrors.Add("conditions:" + ex.Message); RecordError("conditions", ex); }
+
+            // 1b. Current Biome Native Resources
+            try
+            {
+                if (gs.BiomeService != null && gs.BiomeService.CurrentBiome != null)
+                {
+                    var bres = SerializeBiomeResources(gs.BiomeService.CurrentBiome);
+                    if (bres != null) root["biomeResources"] = bres;
+                }
+            }
+            catch { }
 
             // 2. Calendar & Time
             try
@@ -1116,6 +1220,23 @@ namespace AtsLiveBridge
 
                     root["newcomers"] = st.Newcomers;
                     root["trade"] = st.Trade;
+                    try
+                    {
+                        if (st.Trade != null && st.Trade.visit != null && !string.IsNullOrEmpty(st.Trade.visit.trader) && gs.TradeService != null)
+                        {
+                            var tm = gs.TradeService.GetTrader(st.Trade.visit);
+                            if (tm != null && tm.desiredGoods != null)
+                            {
+                                var des = new List<string>();
+                                foreach (var dg in tm.desiredGoods)
+                                {
+                                    if (dg != null) AddUnique(des, dg.Name);
+                                }
+                                root["traderDesiredGoods"] = des;
+                            }
+                        }
+                    }
+                    catch { }
                     root["seasonalEffects"] = st.SeasonalEffects;
 
                     var ordList = new List<object>();
@@ -1749,7 +1870,270 @@ namespace AtsLiveBridge
             {
                 d["blightRateDelta"] = bm.amount;
             }
+            PopulateEffectMeta(em, d);
             return d;
+        }
+
+        private static void PopulateEffectMeta(EffectModel em, Dictionary<string, object> d)
+        {
+            if (em == null || d == null) return;
+            try
+            {
+                d["effectType"] = em.GetType().Name;
+                var targetGoods = new List<string>();
+                var targetBuildings = new List<string>();
+                var targetProfessions = new List<string>();
+                string role = "";
+                CollectEffectMeta(em, targetGoods, targetBuildings, targetProfessions, ref role, 0);
+                if (!string.IsNullOrEmpty(role)) d["effectRole"] = role;
+                if (targetGoods.Count > 0) d["targetGoods"] = targetGoods;
+                if (targetBuildings.Count > 0) d["targetBuildings"] = targetBuildings;
+                if (targetProfessions.Count > 0) d["targetProfessions"] = targetProfessions;
+            }
+            catch { }
+        }
+
+        private static void AddUnique(List<string> list, string val)
+        {
+            if (!string.IsNullOrEmpty(val) && !list.Contains(val)) list.Add(val);
+        }
+
+        private static void CollectEffectMeta(
+            EffectModel em,
+            List<string> targetGoods,
+            List<string> targetBuildings,
+            List<string> targetProfessions,
+            ref string role,
+            int depth)
+        {
+            if (em == null || depth > 2) return;
+
+            var grp = em as GoodsRawProductionEffectModel;
+            if (grp != null)
+            {
+                if (string.IsNullOrEmpty(role)) role = "raw_prod_bonus";
+                if (grp.good != null && grp.good.good != null) AddUnique(targetGoods, grp.good.good.Name);
+                return;
+            }
+            var gpm = em as GoodsPerMinEffectModel;
+            if (gpm != null)
+            {
+                if (string.IsNullOrEmpty(role)) role = "per_min_grant";
+                if (gpm.good != null && gpm.good.good != null) AddUnique(targetGoods, gpm.good.good.Name);
+                return;
+            }
+            var ge = em as GoodsEffectModel;
+            if (ge != null)
+            {
+                if (string.IsNullOrEmpty(role)) role = "instant_grant";
+                if (ge.good != null && ge.good.good != null) AddUnique(targetGoods, ge.good.good.Name);
+                return;
+            }
+            var pre = em as ProductionRateEffectModel;
+            if (pre != null)
+            {
+                if (string.IsNullOrEmpty(role)) role = "building_speed";
+                if (pre.building != null) AddUnique(targetBuildings, pre.building.Name);
+                return;
+            }
+            var bpe = em as BuildingProductionEffectModel;
+            if (bpe != null)
+            {
+                if (string.IsNullOrEmpty(role)) role = "building_prod";
+                if (bpe.building != null) AddUnique(targetBuildings, bpe.building.Name);
+                return;
+            }
+            var bbe = em as BuildingEffectModel;
+            if (bbe != null)
+            {
+                if (string.IsNullOrEmpty(role)) role = "building_blueprint";
+                if (bbe.building != null) AddUnique(targetBuildings, bbe.building.Name);
+                return;
+            }
+            var pse = em as ProfessionSpeedEffectModel;
+            if (pse != null)
+            {
+                if (string.IsNullOrEmpty(role)) role = "profession_speed";
+                if (pse.profession != null) AddUnique(targetProfessions, pse.profession.Name);
+                return;
+            }
+            if (em is HarvestingRateEffectModel || em is PlantingRateEffectModel)
+            {
+                if (string.IsNullOrEmpty(role)) role = "farm_speed";
+                return;
+            }
+            if (em is GlobalProductionRateEffectModel)
+            {
+                if (string.IsNullOrEmpty(role)) role = "global_speed";
+                return;
+            }
+            var ce = em as CompositeEffectModel;
+            if (ce != null && ce.rewards != null)
+            {
+                for (int i = 0; i < ce.rewards.Length; i++)
+                {
+                    CollectEffectMeta(ce.rewards[i], targetGoods, targetBuildings, targetProfessions, ref role, depth + 1);
+                }
+            }
+        }
+
+        private static Dictionary<string, object> SerializeResourceDeposit(ResourceModel rm, string kind)
+        {
+            if (rm == null) return null;
+            string pGood = (rm.production != null && rm.production.good != null) ? rm.production.good.Name : "";
+            var extras = new List<object>();
+            if (rm.extraProduction != null)
+            {
+                foreach (var ep in rm.extraProduction)
+                {
+                    if (ep == null || ep.good == null) continue;
+                    extras.Add(new Dictionary<string, object>
+                    {
+                        { "good", ep.good.Name },
+                        { "chance", ep.chance },
+                        { "amount", ep.amount }
+                    });
+                }
+            }
+            return new Dictionary<string, object>
+            {
+                { "id", rm.Name },
+                { "kind", kind },
+                { "primaryGood", pGood },
+                { "extraGoods", extras }
+            };
+        }
+
+        private static Dictionary<string, object> SerializeBiomeResources(BiomeModel bm)
+        {
+            if (bm == null) return null;
+            var treeGoods = new List<string>();
+            var depositGoods = new List<string>();
+            var depositExtraGoods = new List<string>();
+            var oreGoods = new List<string>();
+
+            try
+            {
+                var tg = bm.GetTreesGoods();
+                if (tg != null)
+                {
+                    foreach (var g in tg) if (g != null) AddUnique(treeGoods, g.Name);
+                }
+            }
+            catch { }
+
+            try
+            {
+                if (bm.mapResources != null && bm.mapResources.resourcesRules != null)
+                {
+                    foreach (var rr in bm.mapResources.resourcesRules)
+                    {
+                        if (rr == null || rr.resource == null) continue;
+                        if (rr.resource.production != null && rr.resource.production.good != null)
+                            AddUnique(treeGoods, rr.resource.production.good.Name);
+                        if (rr.resource.extraProduction != null)
+                        {
+                            foreach (var ep in rr.resource.extraProduction)
+                            {
+                                if (ep != null && ep.good != null) AddUnique(treeGoods, ep.good.Name);
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            try
+            {
+                var dg = bm.GetDepositsGoods();
+                if (dg != null)
+                {
+                    foreach (var g in dg) if (g != null) AddUnique(depositGoods, g.Name);
+                }
+            }
+            catch { }
+
+            try
+            {
+                if (bm.gladesDeposits != null && bm.gladesDeposits.levels != null)
+                {
+                    foreach (var lvl in bm.gladesDeposits.levels)
+                    {
+                        if (lvl == null || lvl.chances == null) continue;
+                        foreach (var ch in lvl.chances)
+                        {
+                            if (ch == null || ch.deposit == null) continue;
+                            if (ch.deposit.production != null && ch.deposit.production.good != null)
+                                AddUnique(depositGoods, ch.deposit.production.good.Name);
+                            if (ch.deposit.extraProduction != null)
+                            {
+                                foreach (var ep in ch.deposit.extraProduction)
+                                {
+                                    if (ep != null && ep.good != null) AddUnique(depositExtraGoods, ep.good.Name);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            try
+            {
+                if (bm.oreDeposits != null && bm.oreDeposits.levels != null)
+                {
+                    foreach (var lvl in bm.oreDeposits.levels)
+                    {
+                        if (lvl == null || lvl.chances == null) continue;
+                        foreach (var ch in lvl.chances)
+                        {
+                            if (ch == null || ch.ore == null) continue;
+                            if (ch.ore.refGood != null && ch.ore.refGood.good != null)
+                                AddUnique(oreGoods, ch.ore.refGood.good.Name);
+                            if (ch.ore.displayProduct != null && ch.ore.displayProduct.good != null)
+                                AddUnique(oreGoods, ch.ore.displayProduct.good.Name);
+                            if (ch.ore.displayExtraProducts != null)
+                            {
+                                foreach (var ep in ch.ore.displayExtraProducts)
+                                {
+                                    if (ep != null && ep.good != null)
+                                    {
+                                        AddUnique(oreGoods, ep.good.Name);
+                                        AddUnique(depositExtraGoods, ep.good.Name);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            bool hasSoil = false;
+            try
+            {
+                hasSoil = bm.landPatches != null && bm.landPatches.patchTiers != null && bm.landPatches.patchTiers.Length > 0;
+            }
+            catch { }
+
+            string soilGrade = "";
+            try
+            {
+                if (bm.soilGrade != null) soilGrade = bm.soilGrade.Text ?? "";
+            }
+            catch { }
+
+            return new Dictionary<string, object>
+            {
+                { "id", bm.Name },
+                { "displayName", bm.displayName != null ? (bm.displayName.Text ?? bm.Name) : bm.Name },
+                { "treeGoods", treeGoods },
+                { "depositGoods", depositGoods },
+                { "depositExtraGoods", depositExtraGoods },
+                { "oreGoods", oreGoods },
+                { "hasFertileSoil", hasSoil },
+                { "soilGrade", soilGrade }
+            };
         }
 
         private static Dictionary<string, object> SerializeOrderLogic(OrderLogic lg, ObjectiveState ost)

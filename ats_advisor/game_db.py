@@ -39,7 +39,7 @@ class GameDB:
     def _apply_live_overlay(self, live: dict[str, Any]) -> None:
         if not isinstance(live, dict) or not live.get("ready"):
             return
-        for section in ("races", "goods", "needs", "buildings", "effects", "difficulties"):
+        for section in ("races", "goods", "needs", "buildings", "effects", "difficulties", "biomes", "traders", "deposits"):
             src = live.get(section)
             if not isinstance(src, dict):
                 continue

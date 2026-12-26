@@ -6,6 +6,7 @@ from typing import Any
 
 from ats_advisor.evaluators import (
     evaluate_blueprints,
+    evaluate_construction,
     evaluate_cornerstones,
     evaluate_embarkation,
     evaluate_glades_and_relics,
@@ -81,11 +82,13 @@ class AdvisorEngine:
         decisions = []
         glades_rec = evaluate_glades_and_relics(snap, self.db)
         seal_rec = evaluate_seal_quest(snap, self.db, lp_base)
+        build_rec = evaluate_construction(snap, self.db, lp_base, archetype=archetype, ctx=ctx)
         for rec in (
             seal_rec,
             evaluate_blueprints(snap, self.db, lp_base, archetype=archetype, ctx=ctx),
             evaluate_cornerstones(snap, self.db, lp_base, archetype=archetype, ctx=ctx),
             evaluate_orders(snap, self.db, lp_base, archetype=archetype, ctx=ctx),
+            build_rec,
             evaluate_newcomers(snap, self.db, lp_base, archetype=archetype),
             evaluate_trade(snap, self.db, lp_base, archetype=archetype, ctx=ctx),
             glades_rec,
@@ -248,6 +251,17 @@ class AdvisorEngine:
                     detail=d.action_summary,
                     action=f"首选: {d.best_option}",
                 ))
+            elif d.category == "construction" and d.options:
+                top_b = d.options[0]
+                if top_b.get("ready") and (top_b.get("score", 0) >= 10.0 or "Blight" in str(top_b.get("id", ""))):
+                    sev = "CRITICAL" if ("Blight" in str(top_b.get("id", "")) and blight_fc["danger"]) else "STRATEGY"
+                    alerts.append(AlertItem(
+                        severity=sev,
+                        code="BUILD_RECOMMEND",
+                        title=f"建议立刻修建生产建筑: {top_b['label']}",
+                        detail="; ".join(top_b.get("reasons", [])[:2]),
+                        action=d.action_summary,
+                    ))
 
         # Resolve push alert
         pushes = micro_plan.get("resolve_push_opportunities") or []

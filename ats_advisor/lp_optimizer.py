@@ -7,7 +7,13 @@ import numpy as np
 from scipy.optimize import linprog
 
 from ats_advisor.game_db import GameDB
-from ats_advisor.mechanics import CORE_LOCKED_GOODS, amber_unit_scale, biome_resource_profile, prestige_modifiers
+from ats_advisor.mechanics import (
+    CORE_LOCKED_GOODS,
+    _resolve_deposit_names_to_goods,
+    amber_unit_scale,
+    biome_resource_profile,
+    prestige_modifiers,
+)
 from ats_advisor.models import BuildingInstance, SettlementSnapshot
 
 
@@ -41,15 +47,17 @@ DEPOSIT_TO_GOODS: list[tuple[str, list[str]]] = [
 
 def available_deposit_goods(snap: SettlementSnapshot, db: GameDB) -> set[str]:
     avail: set[str] = {"[Mat Raw] Wood"}
-    biome_info = db.db.get("biomes", {}).get(snap.biome, {})
-    for tg in biome_info.get("treeGoods") or []:
-        avail.add(tg)
+    bprof = biome_resource_profile(snap.biome, db, live_biome_resources=snap.biome_resources)
+    avail.update(bprof.get("renewable_tree_goods") or set())
+    raw_items: list[str] = []
     for gl in snap.discovered_glades:
-        for item in gl.deposits + gl.ore + gl.lakes:
+        for item in gl.deposits + gl.ore + gl.lakes + gl.springs:
+            raw_items.append(item)
             low = item.lower()
             for kw, goods in DEPOSIT_TO_GOODS:
                 if kw in low:
                     avail.update(goods)
+    avail.update(_resolve_deposit_names_to_goods(raw_items, db))
     # Also assume fertile soil exists if a farm is built
     if any(b.category == "farm" for b in snap.buildings):
         avail.update(["[Food Raw] Grain", "[Food Raw] Vegetables", "[Food Raw] Herbs", "[Food Raw] Roots", "[Food Raw] Berries", "[Mat Raw] Plant Fiber"])

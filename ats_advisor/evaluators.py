@@ -12,6 +12,7 @@ from ats_advisor.game_db import GameDB
 from ats_advisor.lp_optimizer import available_deposit_goods, evaluate_candidate_building
 from ats_advisor.mechanics import (
     _ORDER_LOGIC_TAG_MAP,
+    NON_TRADEABLE_GOODS,
     amber_unit_scale,
     biome_resource_profile,
     blightrot_storm_forecast,
@@ -56,6 +57,53 @@ _BUILD_COST_WEIGHTS: dict[str, float] = {
 }
 
 
+_ARCHETYPE_DEFS: list[tuple[str, str]] = [
+    ("trade_engine", "💰贸易流"),
+    ("tools_explorer", "🛠️工具流"),
+    ("resolve_service", "😊满意度流"),
+    ("hostility_rainpunk", "🔥控敌雨朋克"),
+    ("orders_tempo", "📜指令农牧流"),
+]
+
+
+def _annotate_archetype_recommendations(
+    options: list[dict[str, Any]],
+    score_fn: Any,
+    exclude_fn: Any | None = None,
+) -> tuple[list[dict[str, str]], str]:
+    """Annotate each option with which win archetypes prefer it #1, and build summary."""
+    cands = [o for o in options if not (exclude_fn and exclude_fn(o))]
+    if not cands:
+        return [], ""
+
+    picks: list[dict[str, str]] = []
+    tags_by_id: dict[str, list[str]] = {}
+    for aid, short_lbl in _ARCHETYPE_DEFS:
+        best_opt = max(cands, key=lambda o: score_fn(o, aid))
+        picks.append({
+            "archetype_id": aid,
+            "archetype_label": short_lbl,
+            "option_id": str(best_opt.get("id", "")),
+            "option_label": str(best_opt.get("label", "")),
+        })
+        tags_by_id.setdefault(str(best_opt.get("id", "")), []).append(short_lbl)
+
+    unique_winners = list(dict.fromkeys(p["option_label"] for p in picks))
+    for o in cands:
+        tlist = tags_by_id.get(str(o.get("id", "")), [])
+        if len(tlist) >= 4:
+            o["archetype_tags"] = ["全流派共识"]
+        elif tlist:
+            o["archetype_tags"] = tlist[:2]
+
+    if len(unique_winners) == 1:
+        summary = f"全流派共识首选【{unique_winners[0]}】"
+    else:
+        parts = [f"{p['archetype_label']}→{p['option_label'].split(' (')[0]}" for p in picks]
+        summary = "分流派推荐：" + " ｜ ".join(parts)
+    return picks, summary
+
+
 def _archetype_building_bonus(
     bname: str,
     btype: str,
@@ -64,32 +112,39 @@ def _archetype_building_bonus(
     matched_species_needs: bool,
 ) -> tuple[float, str]:
     aid = arch["primary"]["id"]
+    aname = arch["primary"]["name"]
     goods_str = " ".join(str(r.get("producedGood", "")) for r in recipes)
     if aid == "trade_engine":
         if any(k in bname for k in ("Guild House", "Market", "Forum", "Provisioner", "Supplier", "Scribe")) or "[Packs]" in goods_str:
-            return 2.8, f"契合流派【{arch['primary']['name']}】贸易/打包引擎"
+            return 2.8, f"契合流派【{aname}】贸易/打包引擎"
     elif aid == "tools_explorer":
         if "[Tools]" in goods_str or "[Metal]" in goods_str or btype == "Mine" or "Explorers" in bname:
-            return 3.0, f"契合流派【{arch['primary']['name']}】工具/金属线"
+            return 3.0, f"契合流派【{aname}】工具/金属线"
     elif aid == "hostility_rainpunk":
         if any(k in bname for k in ("Temple", "Monastery", "Kiln", "Druid")) or "[Crafting] Coal" in goods_str or "[Crafting] Oil" in goods_str:
-            return 3.0, f"契合流派【{arch['primary']['name']}】压敌意/燃料线"
+            return 3.0, f"契合流派【{aname}】压敌意/燃料线"
     elif aid == "resolve_service":
         if (btype == "Institution" or any("[Food Processed]" in str(r.get("producedGood", "")) for r in recipes)) and matched_species_needs:
-            return 2.5, f"契合流派【{arch['primary']['name']}】满意度冲刺"
+            return 2.5, f"契合流派【{aname}】满意度冲刺"
+    elif aid == "orders_tempo":
+        if btype == "Farm" or any(k in bname for k in ("Ranch", "Bakery", "Field Kitchen", "Provisioner")):
+            return 2.2, f"契合流派【{aname}】农牧与稳定节奏"
     return 0.0, ""
 
 
 def _archetype_effect_bonus(text_low: str, arch: dict[str, Any]) -> tuple[float, str]:
     aid = arch["primary"]["id"]
-    if aid == "trade_engine" and any(k in text_low for k in ("trade", "amber", "guild", "prosper", "route", "贸易", "琥珀")):
-        return 4.0, f"高度契合【{arch['primary']['name']}】"
-    if aid == "tools_explorer" and any(k in text_low for k in ("tool", "cache", "glade", "explor", "relic", "工具", "空地", "事件")):
-        return 4.0, f"高度契合【{arch['primary']['name']}】"
-    if aid == "hostility_rainpunk" and any(k in text_low for k in ("hostility", "baptism", "burnt", "flame", "blight", "sacrifice", "敌意", "献祭", "腐化")):
-        return 4.0, f"高度契合【{arch['primary']['name']}】"
+    aname = arch["primary"]["name"]
+    if aid == "trade_engine" and any(k in text_low for k in ("trade", "amber", "guild", "prosper", "route", "pack", "贸易", "琥珀", "商路")):
+        return 4.0, f"高度契合【{aname}】"
+    if aid == "tools_explorer" and any(k in text_low for k in ("tool", "cache", "glade", "explor", "relic", "scout", "工具", "空地", "事件", "货箱")):
+        return 4.0, f"高度契合【{aname}】"
+    if aid == "hostility_rainpunk" and any(k in text_low for k in ("hostility", "baptism", "burnt", "flame", "blight", "sacrifice", "rain", "engine", "water", "敌意", "献祭", "腐化", "雨水", "引擎")):
+        return 4.0, f"高度契合【{aname}】"
     if aid == "resolve_service" and any(k in text_low for k in ("resolve", "reputation", "满意度", "声望")):
-        return 3.0, f"高度契合【{arch['primary']['name']}】"
+        return 3.0, f"高度契合【{aname}】"
+    if aid == "orders_tempo" and any(k in text_low for k in ("farm", "fertile", "grain", "newcomer", "food", "order", "农场", "流民", "食物", "指令")):
+        return 3.0, f"高度契合【{aname}】"
     return 0.0, ""
 
 
@@ -308,9 +363,23 @@ def evaluate_blueprints(
             "synergy": round(synergy, 2),
             "cost_penalty": round(cost_pen, 2),
             "reasons": reasons[:4],
+            "_base_no_arch": total_score - arch_b,
+            "_btype": btype,
+            "_recipes": recipes,
+            "_need_match": any_need_match,
         })
 
     scored_options.sort(key=lambda x: -x["score"])
+    arch_picks, arch_summary = _annotate_archetype_recommendations(
+        scored_options,
+        lambda o, aid: o["_base_no_arch"] + _archetype_building_bonus(
+            o["id"], o["_btype"], o["_recipes"], {"primary": {"id": aid, "name": aid}}, o["_need_match"]
+        )[0],
+    )
+    for o in scored_options:
+        for pk in ("_base_no_arch", "_btype", "_recipes", "_need_match"):
+            o.pop(pk, None)
+
     best = scored_options[0]
 
     # Reroll EV check
@@ -332,7 +401,13 @@ def evaluate_blueprints(
         best_option=best["label"],
         action_summary=summary,
         options=scored_options,
-        meta={"is_wild": bp.is_wild, "rerolls_left": bp.rerolls_left, "wait_recommended": bool(wait_note)},
+        meta={
+            "is_wild": bp.is_wild,
+            "rerolls_left": bp.rerolls_left,
+            "wait_recommended": bool(wait_note),
+            "archetype_picks": arch_picks,
+            "archetype_summary": arch_summary,
+        },
     )
 
 
@@ -352,6 +427,197 @@ _CORNERSTONE_COMBO_FAMILIES: list[tuple[str, tuple[str, ...], float]] = [
     ("探险/开箱/事件链", ("glade", "cache", "tool", "relic", "explor", "scout", "空地", "货箱", "工具", "事件"), 4.5),
     ("雨朋克/管道引擎链", ("rain", "geyser", "engine", "water", "pipe", "雨水", "喷泉", "引擎", "管道"), 4.0),
 ]
+
+_CAMP_GATHER_GOODS: list[tuple[tuple[str, ...], set[str]]] = [
+    (("stonecutter", "石匠"), {"[Mat Raw] Stone", "[Mat Raw] Clay", "[Crafting] Sea Marrow"}),
+    (("harvester", "收割者", "收割营地"), {"[Mat Raw] Plant Fiber", "[Mat Raw] Reeds"}),
+    (("herbalist", "草药医生", "草药营地"), {"[Food Raw] Herbs", "[Food Raw] Mushrooms", "[Food Raw] Berries"}),
+    (("forager", "觅食者", "觅食营地"), {"[Food Raw] Grain", "[Food Raw] Roots", "[Food Raw] Vegetables"}),
+    (("trapper", "捕兽者", "设阱"), {"[Food Raw] Meat", "[Food Raw] Eggs", "[Food Raw] Insects"}),
+    (("fishing", "fisher", "捕鱼", "渔夫", "渔网"), {"[Food Raw] Fish", "[Mat Raw] Algae", "[Mat Raw] Scales"}),
+    (("mine", "miner", "矿井", "矿工", "矿车"), {"[Metal] Copper Ore", "[Crafting] Coal", "[Mat Raw] Salt"}),
+]
+
+_GOOD_ZH_ALIASES: dict[str, tuple[str, ...]] = {
+    "[Mat Raw] Clay": ("粘土", "黏土"),
+    "[Mat Raw] Stone": ("石头", "石材"),
+    "[Mat Raw] Reeds": ("芦苇",),
+    "[Mat Raw] Plant Fiber": ("植物纤维", "亚麻"),
+    "[Mat Raw] Algae": ("水藻",),
+    "[Mat Raw] Scales": ("鳞片",),
+    "[Mat Raw] Leather": ("皮革",),
+    "[Mat Raw] Salt": ("盐",),
+    "[Food Raw] Herbs": ("草药", "香草"),
+    "[Food Raw] Berries": ("浆果", "露莓"),
+    "[Food Raw] Mushrooms": ("蘑菇",),
+    "[Food Raw] Grain": ("谷物",),
+    "[Food Raw] Roots": ("根茎",),
+    "[Food Raw] Vegetables": ("蔬菜",),
+    "[Food Raw] Meat": ("肉",),
+    "[Food Raw] Eggs": ("蛋",),
+    "[Food Raw] Insects": ("昆虫",),
+    "[Food Raw] Fish": ("鱼",),
+    "[Metal] Copper Ore": ("铜矿", "铜矿石"),
+    "[Crafting] Coal": ("煤炭",),
+    "[Crafting] Sea Marrow": ("海洋骨髓", "海骨髓", "海洋精华"),
+}
+
+_RAW_RESOURCE_GOODS: set[str] = {
+    "[Mat Raw] Clay", "[Mat Raw] Stone", "[Mat Raw] Reeds", "[Mat Raw] Plant Fiber",
+    "[Mat Raw] Algae", "[Mat Raw] Scales", "[Mat Raw] Leather", "[Mat Raw] Salt",
+    "[Food Raw] Herbs", "[Food Raw] Berries", "[Food Raw] Mushrooms", "[Food Raw] Grain",
+    "[Food Raw] Roots", "[Food Raw] Vegetables", "[Food Raw] Meat", "[Food Raw] Eggs",
+    "[Food Raw] Insects", "[Food Raw] Fish", "[Metal] Copper Ore", "[Crafting] Coal",
+    "[Crafting] Sea Marrow",
+}
+
+_FERTILE_FARMABLE_GOODS: set[str] = {
+    "[Food Raw] Grain", "[Food Raw] Vegetables", "[Food Raw] Herbs",
+    "[Food Raw] Berries", "[Food Raw] Mushrooms", "[Mat Raw] Plant Fiber",
+    "[Mat Raw] Reeds",
+}
+
+
+def _find_goods_in_text(text_low: str, db: GameDB) -> list[str]:
+    """Find referenced game goods via English/Chinese names or aliases."""
+    found: list[str] = []
+    for gid, gm in db.all_goods().items():
+        clean_en = re.sub(r"^\[[^\]]+\]\s*", "", str(gm.get("en", ""))).lower()
+        if clean_en and len(clean_en) > 3 and re.search(rf"\b{re.escape(clean_en)}\b", text_low):
+            found.append(gid)
+            continue
+        zh = str(gm.get("zh", "") or gm.get("displayName", "")).lower()
+        if zh and len(zh) >= 2 and zh in text_low:
+            found.append(gid)
+            continue
+        aliases = _GOOD_ZH_ALIASES.get(gid, ())
+        if any((len(a) >= 2 and a in text_low) for a in aliases):
+            found.append(gid)
+    return found
+
+
+def _assess_effect_map_fit(
+    effect_id: str,
+    text: str,
+    det: dict[str, Any],
+    eff: dict[str, Any],
+    snap: SettlementSnapshot,
+    db: GameDB,
+    sctx: dict[str, Any],
+) -> dict[str, Any]:
+    """Classify how an effect interacts with biome primary nodes, node byproducts, and discovered glades."""
+    role = str(det.get("effectRole") or eff.get("effectRole") or "")
+    target_goods = list(det.get("targetGoods") or eff.get("targetGoods") or [])
+    target_buildings = list(det.get("targetBuildings") or eff.get("targetBuildings") or [])
+    target_profs = list(det.get("targetProfessions") or eff.get("targetProfessions") or [])
+
+    disc_primary = set(sctx.get("discovered_primary_goods") or sctx.get("discovered_raw_goods") or set())
+    disc_byprod = set(sctx.get("discovered_byproduct_goods") or set())
+    disc_bp_sources = dict(sctx.get("discovered_byproduct_sources") or {})
+    confirmed_primary = (
+        disc_primary
+        | set(sctx.get("biome_tree_goods") or set())
+        | set(sctx.get("producible_goods") or set())
+    )
+    biome_primary = set(sctx.get("biome_primary_raw_goods") or sctx.get("biome_native_raw_goods") or set())
+    biome_byprod = set(sctx.get("biome_byproduct_raw_goods") or set())
+    biome_bp_sources = dict(sctx.get("biome_byproduct_sources") or {})
+    biome_native = biome_primary | biome_byprod
+    bprof = sctx["biome_profile"]
+
+    goods_in_text = _find_goods_in_text(text, db)
+    all_target_goods = list(dict.fromkeys(target_goods + goods_in_text))
+    raw_targets = [g for g in all_target_goods if g in _RAW_RESOURCE_GOODS]
+
+    # 1. Direct supply (instant grants or X/min delivery lines) never depend on map deposits
+    is_per_min = role == "per_min_grant" or bool(
+        re.search(r"(\b\d+\s*pm\b|per\s+minute|每分钟)", text)
+    )
+    is_instant_grant = role == "instant_grant" or (
+        bool(raw_targets)
+        and bool(re.match(r"^[^\+\-%]+\s+\d+$", effect_id.strip()))
+        and "speed" not in text
+        and "gather" not in text
+        and "速度" not in text
+        and "采集" not in text
+    )
+    if is_per_min or is_instant_grant:
+        return {
+            "category": "direct_supply",
+            "status": "direct_supply",
+            "targets": all_target_goods,
+            "is_scarce_or_missing": any(
+                (g not in biome_native or g in bprof["scarce_goods"]) for g in all_target_goods
+            ),
+        }
+
+    # Global gathering effects apply to all biome camps without targeting one missing resource
+    is_global_gather = any(
+        w in text for w in ("global gathering", "overall gathering", "总体采集", "所有采集营地", "all gathering camps")
+    )
+    if is_global_gather:
+        return {"category": "global_gather", "status": "confirmed_on_map", "targets": []}
+
+    # 2. Camp / Mine / Fishing / Farm effects (require actual primary deposits/veins/ponds)
+    camp_probe = " ".join([effect_id, *target_buildings, *target_profs, text]).lower()
+    matched_camp_goods: set[str] = set()
+    camp_labels: list[str] = []
+    for kws, gset in _CAMP_GATHER_GOODS:
+        if any(kw in camp_probe for kw in kws):
+            matched_camp_goods.update(gset)
+            camp_labels.append(kws[-1])
+
+    is_camp_effect = role in (
+        "building_speed", "building_prod", "building_blueprint", "profession_speed"
+    ) or (
+        bool(matched_camp_goods)
+        and any(w in text for w in ("speed", "yield", "production", "blueprint", "unlock", "速度", "产量", "产出", "蓝图", "解锁", "+", "%"))
+    )
+    if is_camp_effect and matched_camp_goods:
+        has_confirmed = bool(matched_camp_goods & confirmed_primary)
+        has_biome = bool(matched_camp_goods & biome_primary)
+        tgt_list = sorted(matched_camp_goods)
+        if has_confirmed:
+            return {"category": "camp_or_farm", "status": "confirmed_on_map", "targets": tgt_list, "labels": camp_labels}
+        if has_biome:
+            return {"category": "camp_or_farm", "status": "biome_possible", "targets": tgt_list, "labels": camp_labels}
+        return {"category": "camp_or_farm", "status": "dead_map_mismatch", "targets": tgt_list, "labels": camp_labels}
+
+    is_farm_perk = role == "farm_speed" or any(w in text for w in ("farm", "fertile", "plough", "plow", "soil", "农场", "肥沃", "耕地"))
+    if is_farm_perk:
+        if sctx["has_farm"]:
+            return {"category": "camp_or_farm", "status": "confirmed_on_map", "targets": []}
+        if bprof["no_fertile_soil"]:
+            return {"category": "camp_or_farm", "status": "dead_map_mismatch", "targets": []}
+        return {"category": "camp_or_farm", "status": "biome_possible", "targets": []}
+
+    # 3. Raw good gathering / production bonuses (accounts for primary deposits, trees, AND byproducts!)
+    looks_like_raw_bonus = role == "raw_prod_bonus" or (
+        bool(raw_targets)
+        and any(
+            w in text
+            for w in ("gather", "speed", "yield", "production", "harvest", "采集", "采伐", "挖矿", "产出", "产量", "速度", "+1", "+2", "+3", "+5")
+        )
+    )
+    if looks_like_raw_bonus and raw_targets:
+        if any(g in confirmed_primary for g in raw_targets):
+            return {"category": "raw_good_bonus", "status": "confirmed_on_map", "targets": raw_targets}
+        disc_bp_hits = [g for g in raw_targets if g in disc_byprod]
+        if disc_bp_hits:
+            srcs = sorted({s for g in disc_bp_hits for s in disc_bp_sources.get(g, ())})
+            return {"category": "raw_good_bonus", "status": "byproduct_confirmed", "targets": raw_targets, "byproduct_sources": srcs}
+        if any(g in biome_primary for g in raw_targets):
+            return {"category": "raw_good_bonus", "status": "biome_possible", "targets": raw_targets}
+        biome_bp_hits = [g for g in raw_targets if g in biome_byprod]
+        if biome_bp_hits:
+            srcs = sorted({s for g in biome_bp_hits for s in biome_bp_sources.get(g, ())})
+            return {"category": "raw_good_bonus", "status": "biome_byproduct", "targets": raw_targets, "byproduct_sources": srcs}
+        has_farm_fallback = (not bprof["no_fertile_soil"]) and any(g in _FERTILE_FARMABLE_GOODS for g in raw_targets)
+        if has_farm_fallback:
+            return {"category": "raw_good_bonus", "status": "conditional_farm_only", "targets": raw_targets}
+        return {"category": "raw_good_bonus", "status": "dead_map_mismatch", "targets": raw_targets}
+
+    return {"category": "general", "status": "neutral", "targets": all_target_goods}
 
 
 def _match_races_in_text(text_low: str, target_race: str = "") -> set[str]:
@@ -473,25 +739,74 @@ def _score_effect_value(
         score -= 4.5
         reasons.append("⚠️ 含负满意度代价")
 
-    # 3. Biome & Farming / Gathering / Rainpunk Linkage
+    # 3. Map Resource Fit, Biome, Farming, Gathering & Rainpunk Linkage
     bprof = sctx["biome_profile"]
-    is_farm_perk = any(w in text for w in ("farm", "fertile", "plough", "plow", "soil", "农场", "肥沃", "耕地"))
-    if is_farm_perk:
-        if sctx["has_farm"]:
+    map_fit = _assess_effect_map_fit(effect_id, text, det, eff, snap, db, sctx)
+    fit_status = map_fit["status"]
+    fit_cat = map_fit["category"]
+
+    if fit_cat == "camp_or_farm":
+        if fit_status == "confirmed_on_map":
             score += 5.5
-            reasons.append("联动已建农田产线倍增")
-        elif bprof["no_fertile_soil"]:
-            score -= 4.5
-            reasons.append("⚠️ 本生态缺少肥沃耕地且暂无农场，收益受限")
-        else:
-            score += 2.5
+            reasons.append("匹配当前已发现资源/已建农场或渔矿，立即生效")
+        elif fit_status == "biome_possible":
+            score += 3.0 if snap.year <= 3 else 1.5
+            reasons.append("契合本群落可刷出资源，后续开空地或建农场可吃满")
+        elif fit_status == "dead_map_mismatch":
+            tgt_txt = "、".join(db.t(g).split(" ")[0] for g in (map_fit.get("targets") or [])[:3]) or "耕地/对应矿点"
+            score -= 8.0
+            reasons.append(f"⚠️ 地图群落缺乏对应资源节点（{tgt_txt}），该加成几乎无效")
+    elif fit_cat == "global_gather":
+        score += 5.5 + (1.5 if snap.year <= 4 else 0.0)
+        reasons.append("全局采集加速：全营地通用增益")
+    elif fit_cat == "raw_good_bonus":
+        tgt_txt = "、".join(db.t(g).split(" ")[0] for g in (map_fit.get("targets") or [])[:2])
+        src_txt = "、".join(db.t(g).split(" ")[0] for g in (map_fit.get("byproduct_sources") or [])[:2]) or "资源点"
+        if fit_status == "confirmed_on_map":
+            score += 4.5
+            reasons.append(f"🎯 本图已确认有 {tgt_txt} 产出/矿点，加成收益实在")
+        elif fit_status == "byproduct_confirmed":
+            score += 3.0
+            reasons.append(f"🌿 已发现资源点副产品（{src_txt}）可掉落 {tgt_txt}，具备协同收益")
+        elif fit_status == "biome_possible":
+            score += 2.5 if snap.year <= 3 else 1.0
+            reasons.append(f"本群落可刷新 {tgt_txt}（当前已开区尚未直接见到）")
+        elif fit_status == "biome_byproduct":
+            score += 1.8 if snap.year <= 3 else 0.8
+            reasons.append(f"🌿 本群落可通过 {src_txt} 副产品少量产出 {tgt_txt}（按副产物折算）")
+        elif fit_status == "conditional_farm_only":
+            score -= 1.0
+            reasons.append(f"⚠️ 地图无 {tgt_txt} 自然节点（仅能靠后续农场/牧场获取），收益受限")
+        elif fit_status == "dead_map_mismatch":
+            score -= 8.0
+            reasons.append(f"⚠️ 地图群落缺乏对应资源节点（{tgt_txt}），该采集/产出加成几乎无效")
+    elif fit_cat == "direct_supply":
+        tgt_txt = "、".join(db.t(g).split(" ")[0] for g in (map_fit.get("targets") or [])[:2])
+        sup_b = 5.5 + (3.0 if map_fit.get("is_scarce_or_missing") else 0.0)
+        score += sup_b
+        reasons.append(
+            f"✨ 稳定直接供给本图稀缺物资 {tgt_txt}" if (map_fit.get("is_scarce_or_missing") and tgt_txt) else (f"直接供给 {tgt_txt}" if tgt_txt else "直接物资供给")
+        )
 
     if any(w in text for w in ("rain", "geyser", "engine", "water", "pipe", "雨水", "喷泉", "引擎", "管道")):
         score += 5.0 if sctx["has_rainpunk"] else 2.0
         if sctx["has_rainpunk"]:
             reasons.append("联动雨朋克引擎")
 
-    if any(w in text for w in ("fuel", "burn", "woodcutter", "speed", "燃料", "伐木", "速度")):
+    role = str(det.get("effectRole") or eff.get("effectRole") or "")
+    is_global_or_logistics_speed = role == "global_speed" or (
+        fit_status != "dead_map_mismatch"
+        and fit_cat not in ("camp_or_farm", "raw_good_bonus")
+        and any(
+            w in text
+            for w in (
+                "fuel", "burn", "woodcutter", "global", "all workers", "all production",
+                "hauler", "villager speed", "villagers move", "scout", "trade route", "trader",
+                "燃料", "伐木", "全部生产", "总体生产", "搬运", "移动速度", "侦察", "商路", "商人到达",
+            )
+        )
+    )
+    if is_global_or_logistics_speed:
         w_bonus = 6.5 + (3.0 if (bprof["wood_scarce"] or snap.prestige >= 8) else 0.0)
         score += w_bonus
         reasons.append("全局效率或燃料续航增益")
@@ -504,21 +819,32 @@ def _score_effect_value(
         else:
             score += 1.5
 
-    # 5. Goods / Supply Chain / Orders & Seal Good Demand
-    matched_goods = 0
-    for gid, gm in db.all_goods().items():
-        gn = str(gm.get("en", "")).lower()
-        clean_gn = re.sub(r"^\[[^\]]+\]\s*", "", gn)
-        if clean_gn and len(clean_gn) > 3 and re.search(rf"\b{re.escape(clean_gn)}\b", text):
+    # 5. Goods / Supply Chain / Orders & Seal Good Demand (skip loop for dead map-dependent raw bonuses)
+    if fit_status != "dead_map_mismatch":
+        matched_goods = 0
+        for gid in _find_goods_in_text(text, db):
+            if gid == "[Valuable] Amber":
+                continue
             sp_w = min(6.0, shadow.get(gid, 0.5) * 0.2)
             chain_b = 3.5 if (gid in sctx["producible_goods"] or gid in sctx["species_needs"]) else 0.0
             quest_b = 5.0 if gid in sctx["quest_good_demands"] else 0.0
-            score += 3.5 + years_rem * 1.0 + sp_w + chain_b + quest_b
-            tag = "🎯 直击指令/事件需求" if quest_b > 0 else ("产线协同" if chain_b > 0 else f"剩余约 {years_rem:.1f} 年复利")
-            reasons.append(f"强化物资 {db.t(gid)}（{tag}）")
+            g_base = 3.0 if fit_status != "conditional_farm_only" else 1.0
+            y_mult = (
+                0.25 if fit_status == "conditional_farm_only"
+                else (0.35 if fit_status == "biome_byproduct"
+                else (0.55 if fit_status == "byproduct_confirmed"
+                else (1.15 if fit_status == "confirmed_on_map" else 0.9)))
+            )
+            score += g_base + years_rem * y_mult + sp_w + chain_b + quest_b
+            if fit_cat not in ("raw_good_bonus", "direct_supply"):
+                tag = "🎯 直击指令/事件需求" if quest_b > 0 else ("产线协同" if chain_b > 0 else f"剩余约 {years_rem:.1f} 年复利")
+                reasons.append(f"强化物资 {db.t(gid)}（{tag}）")
             matched_goods += 1
             if matched_goods >= 2:
                 break
+
+    if fit_status == "dead_map_mismatch" and not is_host_red and res_delta <= 0 and race_res_delta <= 0 and "reputation" not in text and "声望" not in text:
+        score = min(score, 1.0)
 
     # 6. Trade / P9-P10 Economy
     if any(w in text for w in ("amber", "trade", "trader", "route", "琥珀", "贸易", "商人", "商路")):
@@ -580,6 +906,13 @@ def evaluate_cornerstones(
         score, reasons, desc = _score_effect_value(
             cid, snap, db, shadow, archetype=arch, ctx=sctx, effect_detail=det,
         )
+        eff_db = db.get_effect(cid)
+        eff_text = " ".join([
+            cid, str(eff_db.get("en", "")), str(eff_db.get("desc_en", "")),
+            str(eff_db.get("desc_zh", "")), str((det or {}).get("displayName", "")),
+            str((det or {}).get("description", "")),
+        ]).lower()
+        ab_cur, _ = _archetype_effect_bonus(eff_text, arch)
         lbl = str((det or {}).get("displayName") or db.t(cid))
         scored.append({
             "id": cid,
@@ -587,10 +920,22 @@ def evaluate_cornerstones(
             "score": round(score, 2),
             "desc": desc,
             "reasons": reasons[:4],
+            "_base_no_arch": score - ab_cur,
+            "_eff_text": eff_text,
         })
 
     scored.sort(key=lambda x: -x["score"])
     best = scored[0]
+
+    arch_picks, arch_summary = _annotate_archetype_recommendations(
+        scored,
+        lambda o, aid: o["_base_no_arch"] + _archetype_effect_bonus(
+            o["_eff_text"], {"primary": {"id": aid, "name": aid}}
+        )[0],
+    )
+    for o in scored:
+        o.pop("_base_no_arch", None)
+        o.pop("_eff_text", None)
 
     # Dynamic Decline (+N Amber) comparison across economy, trader, prestige & horizon
     payoff = cs.decline_payoff_amount if cs.decline_payoff_amount > 0 else 10
@@ -637,6 +982,8 @@ def evaluate_cornerstones(
             "decline_benchmark": decline_val,
             "decline_payoff": payoff,
             "can_extend": cs.can_extend,
+            "archetype_picks": arch_picks,
+            "archetype_summary": arch_summary,
         },
     )
 
@@ -785,10 +1132,12 @@ def _score_order_pick(
         elif any(k in low for k in ("amber", "琥珀", "pack", "包")):
             rew_score += 4.8 if (aid == "trade_engine" or snap.prestige >= 9) else 3.2
         else:
-            eff_sc, _, _ = _score_effect_value(
+            eff_sc, eff_reasons, _ = _score_effect_value(
                 rw, snap, db, shadow, archetype=arch, ctx=sctx, effect_detail=det,
             )
-            rew_score += max(2.0, min(9.5, eff_sc * 0.42))
+            rew_score += max(0.0, min(9.5, eff_sc * 0.42))
+            if any("地图群落缺乏" in r for r in eff_reasons):
+                reasons.append(f"⚠️ 奖励【{lbl}】与地图资源失配（本图无对应节点）")
 
     # Double-dip synergy with active orders, Seal stage & Archetype
     synergy = 0.0
@@ -814,7 +1163,27 @@ def _score_order_pick(
         "timed": is_timed,
         "rewards": rew_labels,
         "reasons": reasons[:4],
+        "_pick_tags": pick_tags,
+        "_feasibility": feasibility,
+        "_rew_low": " ".join(rew_labels + pk_rews).lower(),
     }
+
+
+def _order_arch_delta(o: dict[str, Any], aid: str) -> float:
+    tags = o.get("_pick_tags") or set()
+    rlow = o.get("_rew_low") or ""
+    delta = 0.0
+    if aid == "trade_engine" and ("trade_route" in tags or any(k in rlow for k in ("amber", "pack", "琥珀", "包"))):
+        delta += 3.0
+    elif aid == "tools_explorer" and (({"glade", "relic"} & tags) or any(k in rlow for k in ("tool", "工具"))):
+        delta += 3.2
+    elif aid == "hostility_rainpunk" and ({"blight", "water_engine"} & tags):
+        delta += 3.0
+    elif aid == "resolve_service" and "need_resolve" in tags:
+        delta += 3.0
+    elif aid == "orders_tempo" and float(o.get("_feasibility", 0.0)) >= 3.0:
+        delta += 2.5
+    return delta
 
 
 def evaluate_orders(
@@ -861,6 +1230,8 @@ def evaluate_orders(
 
     # Per-slot A vs B comparison
     slot_winners: list[dict[str, Any]] = []
+    slot_arch_summaries: list[str] = []
+    all_slot_picks: list[dict[str, str]] = []
     for o in unpicked:
         slot_cands = [
             _score_order_pick(pk, o.id, o.should_be_failable, snap, db, lp_base, arch, sctx)
@@ -869,6 +1240,17 @@ def evaluate_orders(
         slot_cands.sort(key=lambda x: -x["score"])
         if not slot_cands:
             continue
+        spicks, ssummary = _annotate_archetype_recommendations(
+            slot_cands,
+            lambda item, aid: item["score"] + _order_arch_delta(item, aid),
+        )
+        if spicks:
+            all_slot_picks.extend(spicks)
+        if ssummary:
+            slot_arch_summaries.append(f"槽#{o.id}: {ssummary}")
+        for sc in slot_cands:
+            for pk in ("_pick_tags", "_feasibility", "_rew_low"):
+                sc.pop(pk, None)
         winner = slot_cands[0]
         winner["slot_best"] = True
         if len(slot_cands) > 1:
@@ -892,7 +1274,249 @@ def evaluate_orders(
         best_option=best["label"],
         action_summary="；".join(summary_parts) if summary_parts else f"优先关注 {best['label']}",
         options=options[:10],
-        meta={"ready_count": len(ready_orders), "unpicked_slots": len(unpicked)},
+        meta={
+            "ready_count": len(ready_orders),
+            "unpicked_slots": len(unpicked),
+            "archetype_picks": all_slot_picks,
+            "archetype_summary": " ｜ ".join(slot_arch_summaries[:2]),
+        },
+    )
+
+
+_SPECIAL_BUILDING_PREFIXES = (
+    "Flawless ", "Haunted ", "Hallowed ", "Purified ", "Purged ", "Holy ",
+)
+_PRIMITIVE_CAMP_UPGRADE = {
+    "Primitive Forager's Camp": "Forager's Camp",
+    "Primitive Herbalist's Camp": "Herbalist's Camp",
+    "Primitive Trapper's Camp": "Trapper's Camp",
+    "Primitive Fishing Hut": "Fishing Hut",
+}
+_CONSTRUCTIBLE_TYPES = {
+    "Workshop", "Camp", "GathererHut", "FishingHut", "Farm",
+    "Mine", "RainCatcher", "Institution", "BlightPost", "TradingPost",
+}
+_CAMP_BUILDING_GOODS: dict[str, set[str]] = {
+    "Stonecutter's Camp": {"[Mat Raw] Stone", "[Mat Raw] Clay", "[Crafting] Sea Marrow"},
+    "Harvester Camp": {"[Mat Raw] Plant Fiber", "[Mat Raw] Reeds"},
+    "Primitive Herbalist's Camp": {"[Food Raw] Herbs", "[Food Raw] Mushrooms", "[Food Raw] Berries"},
+    "Herbalist's Camp": {"[Food Raw] Herbs", "[Food Raw] Mushrooms", "[Food Raw] Berries"},
+    "Primitive Forager's Camp": {"[Food Raw] Grain", "[Food Raw] Roots", "[Food Raw] Vegetables"},
+    "Forager's Camp": {"[Food Raw] Grain", "[Food Raw] Roots", "[Food Raw] Vegetables"},
+    "Primitive Trapper's Camp": {"[Food Raw] Meat", "[Food Raw] Eggs", "[Food Raw] Insects"},
+    "Trapper's Camp": {"[Food Raw] Meat", "[Food Raw] Eggs", "[Food Raw] Insects"},
+    "Primitive Fishing Hut": {"[Food Raw] Fish", "[Mat Raw] Algae", "[Mat Raw] Scales"},
+    "Fishing Hut": {"[Food Raw] Fish", "[Mat Raw] Algae", "[Mat Raw] Scales"},
+    "Mine": {"[Metal] Copper Ore", "[Crafting] Coal", "[Mat Raw] Salt"},
+}
+
+
+def evaluate_construction(
+    snap: SettlementSnapshot,
+    db: GameDB,
+    lp_base: dict[str, Any],
+    archetype: dict[str, Any] | None = None,
+    ctx: dict[str, Any] | None = None,
+) -> DecisionRecommendation | None:
+    """Recommend which unlocked, unbuilt production/economy buildings should be built now."""
+    arch = archetype or detect_settlement_archetype(snap, db, lp_base)
+    sctx = ctx or build_settlement_context(snap, db, lp_base, archetype=arch)
+    mods = sctx["mods"]
+    bprof = sctx["biome_profile"]
+    blight_fc = blightrot_storm_forecast(snap)
+
+    built_models = {b.model for b in snap.buildings}
+    building_now = set(snap.under_construction or [])
+    excluded = built_models | building_now
+    unlocked_set = set(snap.unlocked_buildings or [])
+
+    if not unlocked_set:
+        return None
+
+    disc_primary = set(sctx.get("discovered_primary_goods") or sctx.get("discovered_raw_goods") or set())
+    quest_demands = sctx.get("quest_good_demands") or {}
+    rep_left = sctx["rep_left"]
+
+    species_needs: dict[str, int] = {}
+    for rname, sp in snap.species.items():
+        if sp.population <= 0:
+            continue
+        for nid in db.get_race(rname).get("needs") or []:
+            species_needs[nid] = species_needs.get(nid, 0) + sp.population
+
+    # Best existing grade per building mat so we don't suggest redundant Crude Workstation late
+    has_2star_bmat = sum(
+        1 for g in ("[Mat Processed] Planks", "[Mat Processed] Bricks", "[Mat Processed] Fabric")
+        if any(
+            rec.get("producedGood") == g and int(rec.get("grade", 0)) >= 2
+            for b in snap.buildings
+            for rec in (db.get_building(b.model).get("recipes") or [])
+        )
+    ) >= 2
+
+    candidates: list[str] = []
+    for bname in sorted(unlocked_set):
+        if bname in excluded:
+            continue
+        if any(bname.startswith(pfx) for pfx in _SPECIAL_BUILDING_PREFIXES):
+            continue
+        upg = _PRIMITIVE_CAMP_UPGRADE.get(bname)
+        if upg and (upg in built_models or upg in unlocked_set or upg in building_now):
+            continue
+        if bname == "Crude Workstation" and has_2star_bmat:
+            continue
+        binfo = db.get_building(bname)
+        btype = str(binfo.get("type", ""))
+        if btype not in _CONSTRUCTIBLE_TYPES:
+            continue
+        if btype == "Farm" and bprof["no_fertile_soil"]:
+            continue
+        if bname == "Woodcutters Camp":
+            if sum(1 for b in snap.buildings if "Woodcutters" in b.model) >= 2 or snap.year > 2:
+                continue
+        elif bname in _CAMP_BUILDING_GOODS:
+            if not (_CAMP_BUILDING_GOODS[bname] & disc_primary):
+                continue
+        candidates.append(bname)
+
+    if not candidates:
+        return None
+
+    scored: list[dict[str, Any]] = []
+    for bname in candidates:
+        binfo = db.get_building(bname)
+        btype = str(binfo.get("type", "Workshop"))
+        recipes = binfo.get("recipes") or []
+        reasons: list[str] = []
+        base_score = 0.0
+
+        # Survival / Infrastructure imperatives
+        if btype == "BlightPost" and blight_fc["danger"]:
+            base_score += 28.0
+            reasons.append(f"🚨 预计风暴 {blight_fc['projected_cysts']} 个囊肿，急需修建防腐站防腐化爆炸")
+        elif btype == "TradingPost" and not any(b.category == "trading_post" for b in snap.buildings):
+            base_score += 13.0
+            reasons.append("尚未建造贸易站，无法发车商路与召唤/交易商人")
+        elif bname == "Crude Workstation" and not has_2star_bmat:
+            base_score += 9.5
+            reasons.append("前期基础建材（木板/砖/布）加工必建")
+        elif bname == "Makeshift Post":
+            base_score += 8.0
+            reasons.append("初期制作补给品与货包开启商路收益")
+
+        # LP counterfactual delta (skip expensive LP call for pure service/utility/post buildings)
+        if btype in ("Workshop", "Farm", "Mine", "RainCatcher", "Camp", "GathererHut", "FishingHut"):
+            cf = evaluate_candidate_building(snap, db, bname, lp_base)
+            lp_d = float(cf.get("delta_obj", 0.0))
+            if lp_d > 0.4:
+                base_score += lp_d * 1.35
+                reasons.append(f"LP 预计提升产线净价值 +{lp_d:.1f}")
+
+        # Recipe synergy: species needs, active quests, tools/fuel/packs
+        any_need_match = False
+        for rec in recipes:
+            g = str(rec.get("producedGood", ""))
+            grade = int(rec.get("grade", 1))
+            for nid, pcnt in species_needs.items():
+                if db.get_need(nid).get("referenceGood") == g:
+                    any_need_match = True
+                    base_score += (1.2 + 0.5 * grade) * (pcnt / 5.0)
+                    reasons.append(f"产 {grade}星 {db.t(g)}（满足 {pcnt} 名居民需求）")
+                    break
+            if g in quest_demands:
+                base_score += 4.5
+                reasons.append(f"🎯 急需自产 {db.t(g)} 推进指令/事件/封印")
+            if g in ("[Crafting] Coal", "[Crafting] Oil"):
+                base_score += 2.2 * grade
+                reasons.append(f"稳定燃料线 {grade}星 {db.t(g)}")
+            elif g == "[Tools] Simple Tools":
+                base_score += 2.4 * grade
+                reasons.append(f"工具开箱产线 {grade}星 {db.t(g)}")
+
+        if btype == "Institution":
+            prov = binfo.get("providedNeeds") or []
+            mpop = sum(species_needs.get(n, 0) for n in prov)
+            if mpop > 0:
+                any_need_match = True
+                base_score += 4.5 + mpop * 0.7 + (3.0 if rep_left <= 6.0 else 0.0)
+                reasons.append(f"服务建筑满足 {', '.join(db.t(n) for n in prov)}（覆盖 {mpop} 人次）")
+
+        if bname in _CAMP_BUILDING_GOODS and (_CAMP_BUILDING_GOODS[bname] & disc_primary):
+            hit_g = sorted(_CAMP_BUILDING_GOODS[bname] & disc_primary)
+            base_score += 6.0
+            reasons.append(f"📍 空地已发现 {', '.join(db.t(g).split(' ')[0] for g in hit_g[:2])}，可直接采集")
+
+        # Cost & Material Readiness (P6 scales construction costs)
+        cost = binfo.get("cost") or {}
+        missing_parts: list[str] = []
+        cost_parts: list[str] = []
+        for g, amt in cost.items():
+            req_amt = int(math.ceil(float(amt) * mods["building_cost_mult"]))
+            if req_amt <= 0:
+                continue
+            stock = int(snap.goods.get(g, 0))
+            cost_parts.append(f"{db.t(g).split(' ')[0]}×{req_amt}")
+            if stock < req_amt:
+                missing_parts.append(f"{db.t(g).split(' ')[0]} 缺 {req_amt - stock}")
+
+        ready = len(missing_parts) == 0
+        if ready:
+            base_score += 3.5
+            reasons.append(f"✅ 建材齐全 ({'+'.join(cost_parts) or '免费'})，可立刻动工")
+        else:
+            base_score -= min(5.0, len(missing_parts) * 2.0)
+            reasons.append(f"⏳ 暂缺建材: {'、'.join(missing_parts[:3])}")
+
+        arch_b, arch_msg = _archetype_building_bonus(bname, btype, recipes, arch, any_need_match)
+        if arch_b > 0:
+            base_score += arch_b
+            reasons.append(arch_msg)
+
+        if base_score < 4.5:
+            continue
+
+        scored.append({
+            "id": bname,
+            "label": db.t(bname),
+            "kind": "build_ready" if ready else "build_need_mats",
+            "ready": ready,
+            "cost_text": "+".join(cost_parts),
+            "missing_goods": missing_parts,
+            "score": round(base_score, 2),
+            "reasons": reasons[:4],
+            "_base_no_arch": base_score - arch_b,
+            "_btype": btype,
+            "_recipes": recipes,
+            "_need_match": any_need_match,
+        })
+
+    if not scored:
+        return None
+
+    scored.sort(key=lambda x: (-int(x["ready"]), -x["score"]))
+    arch_picks, arch_summary = _annotate_archetype_recommendations(
+        scored,
+        lambda o, aid: o["_base_no_arch"] + _archetype_building_bonus(
+            o["id"], o["_btype"], o["_recipes"], {"primary": {"id": aid, "name": aid}}, o["_need_match"]
+        )[0],
+    )
+    for o in scored:
+        for pk in ("_base_no_arch", "_btype", "_recipes", "_need_match"):
+            o.pop(pk, None)
+
+    best = scored[0]
+    action = (
+        f"立刻动工修建 {best['label']}（{best['cost_text'] or '建材齐全'}）"
+        if best["ready"]
+        else f"优先凑齐建材修建 {best['label']}（{'、'.join(best['missing_goods'][:2])}）"
+    )
+    return DecisionRecommendation(
+        category="construction",
+        title="建议修建生产建筑 / Production Buildings",
+        best_option=best["label"],
+        action_summary=action,
+        options=scored[:8],
+        meta={"archetype_picks": arch_picks, "archetype_summary": arch_summary},
     )
 
 
@@ -1235,7 +1859,7 @@ def evaluate_trade(
     # 1. Trade Routes (bypass P10+ trader nerf; strictly enforce strategic/survival reserves)
     prov_stock = snap.goods.get("[Packs] Pack of Provisions", 0)
     for r in snap.trade_routes:
-        if r.accepted:
+        if r.accepted or r.good_name in NON_TRADEABLE_GOODS:
             continue
         stock = snap.goods.get(r.good_name, 0)
         rinfo = reserves.get(r.good_name, {
@@ -1307,8 +1931,14 @@ def evaluate_trade(
         # 3. Visiting Trader — Ply 1: Evaluate surplus selling & 2-Ply Combo
         sell_candidates_count = 0
         blocked_core: list[str] = []
+        rejected_by_trader: list[str] = []
+        desired_set = set(snap.trader.desired_goods or [])
         for gname, stock in snap.goods.items():
             if gname == "[Valuable] Amber" or stock <= 0:
+                continue
+            if gname in NON_TRADEABLE_GOODS or (desired_set and gname not in desired_set):
+                if stock >= 3:
+                    rejected_by_trader.append(db.t(gname))
                 continue
             rinfo = reserves.get(gname, {
                 "reserve": 0, "sellable_surplus": stock, "hard_locked": False,
@@ -1377,16 +2007,19 @@ def evaluate_trade(
         if sell_candidates_count == 0:
             p_note = f"当前 P{snap.prestige} 难度下商人收购价减半 (0.5x)，变现极亏；" if snap.prestige >= 10 else "当前无明显高于机会成本的变现需求；"
             prot_str = "、".join(blocked_core[:5]) if blocked_core else "当前所有基础与核心物资"
+            hold_reasons = [
+                f"{p_note}已跳过低价值折价变现，优先通过商路赚取琥珀。",
+                f"受多季安全线/核心资产保护物资: {prot_str}",
+            ]
+            if rejected_by_trader:
+                hold_reasons.append(f"当前商人拒收/不可交易物资（已过滤）: {'、'.join(rejected_by_trader[:4])}")
             items.append({
                 "id": "hold_assets",
                 "kind": "hold_assets",
                 "label": "🛡️ 建议保留当前库存，不向商人贱卖物资",
                 "score": 4.5,
                 "ready": True,
-                "reasons": [
-                    f"{p_note}已跳过低价值折价变现，优先通过商路赚取琥珀。",
-                    f"受多季安全线/核心资产保护物资: {prot_str}",
-                ],
+                "reasons": hold_reasons,
             })
 
     if not items:

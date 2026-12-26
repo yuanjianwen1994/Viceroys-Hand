@@ -381,6 +381,26 @@
   .trade-pill.sell { background: rgba(245, 158, 11, 0.16); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.32); }
   .trade-pill.route { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.35); }
   .trade-pill.hold { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.35); }
+  .arch-strip {
+    background: rgba(56, 189, 248, 0.08);
+    border: 1px solid rgba(56, 189, 248, 0.25);
+    border-radius: 8px;
+    padding: 7px 11px;
+    font-size: 12px;
+    color: #bae6fd;
+    margin-bottom: 10px;
+  }
+  .arch-pill {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 4px;
+    margin-left: 6px;
+    background: rgba(245, 194, 107, 0.14);
+    color: var(--gold);
+    border: 1px solid rgba(245, 194, 107, 0.32);
+  }
 
   /* Species Resolve List & Meter */
   .species-list { display: grid; gap: 10px; }
@@ -937,7 +957,7 @@ async function askAi() {
 function decisionOptionIcon(category, opt) {
   const id = String(opt?.id || '');
   if (category === 'seal') return ['biome', 'Sealed Biome'];
-  if (category === 'blueprint') return ['building', id];
+  if (category === 'blueprint' || category === 'construction') return ['building', id];
   if (category === 'cornerstone') return opt?.is_decline ? ['good', '[Valuable] Amber'] : ['effect', id];
   if (category === 'orders') return ['order', id];
   if (category === 'newcomers') return ['ui', 'caravan'];
@@ -979,6 +999,11 @@ function decisionBadgeHtml(category, opt) {
     const slotLbl = opt?.slot_best ? `槽位#${opt?.slot_id || '?'} 优选` : `槽位#${opt?.slot_id || '?'} 备选`;
     const timedHtml = opt?.timed ? '<span class="trade-pill sell">⏱ 限时</span>' : '';
     return `<span class="trade-pill ${slotCls}">${slotLbl}</span>${timedHtml}`;
+  }
+  if (category === 'construction') {
+    return opt?.ready
+      ? '<span class="trade-pill buy">建材齐全·立刻修建</span>'
+      : '<span class="trade-pill sell">待补建材</span>';
   }
   return '';
 }
@@ -1240,9 +1265,13 @@ function renderDecisions(rep) {
   `).join('');
 
   const cur = decs[activeTabIdx];
+  const archLine = cur.meta?.archetype_summary
+    ? `<div class="arch-strip">🧭 ${esc(cur.meta.archetype_summary)}</div>`
+    : '';
   const optsHtml = (cur.options || []).map((o, idx) => {
     const [ikind, iid] = decisionOptionIcon(cur.category, o);
     const tpill = decisionBadgeHtml(cur.category, o);
+    const archPills = (o.archetype_tags || []).map(t => `<span class="arch-pill">${esc(t)}</span>`).join('');
     const reasonsHtml = (o.reasons || []).length
       ? `<ul class="reasons">${o.reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul>`
       : '';
@@ -1251,7 +1280,7 @@ function renderDecisions(rep) {
         ${imgTag(ikind, iid, 'art-icon lg')}
         <div class="opt-main">
           <div class="opt-head">
-            <span>${idx === 0 ? '🏆 ' : `#${idx + 1} `}${tpill}${fmtLabel(o.label)}</span>
+            <span>${idx === 0 ? '🏆 ' : `#${idx + 1} `}${tpill}${fmtLabel(o.label)}${archPills}</span>
             <span class="score-badge">评分 ${esc(o.score)}</span>
           </div>
           ${reasonsHtml}
@@ -1259,7 +1288,7 @@ function renderDecisions(rep) {
       </div>
     `;
   }).join('');
-  bodyEl.innerHTML = `<div class="alert DECISION"><div class="alert-title">${esc(cur.action_summary)}</div></div>${optsHtml}`;
+  bodyEl.innerHTML = `<div class="alert DECISION"><div class="alert-title">${esc(cur.action_summary)}</div></div>${archLine}${optsHtml}`;
 }
 
 function renderSpeciesAndMicro(rep) {

@@ -119,6 +119,7 @@ class TraderVisitState:
     arrival_time: float = 0.0
     goods: dict[str, int] = field(default_factory=dict)
     offered_effects: list[dict[str, Any]] = field(default_factory=list)
+    desired_goods: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -251,6 +252,8 @@ class SettlementSnapshot:
     hearth_burning_time_left: float = 0.0
     embarkation: EmbarkationState | None = None
     seal: SealInfo | None = None
+    biome_resources: dict[str, Any] = field(default_factory=dict)
+    under_construction: list[str] = field(default_factory=list)
 
     @property
     def total_population(self) -> int:

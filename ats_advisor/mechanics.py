@@ -283,8 +283,227 @@ def food_runway_seconds(snap: SettlementSnapshot, db: GameDB) -> float:
     return total_meals / demand_per_sec
 
 
-_WOOD_SCARCE_BIOMES = {"Rocky Ravine", "Cave", "Sealed Biome", "Moorlands", "Scarlet Orchard"}
-_NO_FERTILE_SOIL_BIOMES = {"The Marshlands"}
+_WOOD_SCARCE_BIOMES = {"Rocky Ravine", "Cave", "Sealed Biome", "Sealed Forest", "Moorlands", "Scarlet Orchard", "Coastal Grove", "Bay", "Ashen Thicket", "Wasteland"}
+_NO_FERTILE_SOIL_BIOMES = {"The Marshlands", "Marshlands"}
+
+_RW_NATIVE = {
+    "deposits": {
+        "[Mat Raw] Clay", "[Mat Raw] Plant Fiber", "[Food Raw] Berries",
+        "[Food Raw] Mushrooms", "[Food Raw] Roots", "[Food Raw] Vegetables",
+        "[Food Raw] Meat", "[Food Raw] Eggs", "[Crafting] Sea Marrow",
+        "[Food Raw] Fish", "[Mat Raw] Algae",
+    },
+    "ores": set(),
+}
+_CF_NATIVE = {
+    "deposits": {
+        "[Mat Raw] Stone", "[Food Raw] Vegetables", "[Food Raw] Meat",
+        "[Food Raw] Insects", "[Food Raw] Herbs", "[Food Raw] Fish",
+        "[Mat Raw] Scales",
+    },
+    "ores": {"[Crafting] Coal"},
+}
+_ML_NATIVE = {
+    "deposits": {
+        "[Mat Raw] Stone", "[Food Raw] Mushrooms", "[Food Raw] Meat",
+        "[Food Raw] Eggs", "[Food Raw] Insects", "[Food Raw] Grain",
+        "[Food Raw] Fish", "[Mat Raw] Algae", "[Mat Raw] Scales",
+    },
+    "ores": {"[Crafting] Coal", "[Metal] Copper Ore"},
+}
+_SO_NATIVE = {
+    "deposits": {
+        "[Mat Raw] Stone", "[Food Raw] Berries", "[Food Raw] Roots",
+        "[Food Raw] Eggs", "[Food Raw] Herbs", "[Food Raw] Grain",
+        "[Crafting] Sea Marrow", "[Food Raw] Fish", "[Mat Raw] Scales",
+    },
+    "ores": {"[Metal] Copper Ore"},
+}
+_CRW_NATIVE = {
+    "deposits": {
+        "[Mat Raw] Plant Fiber", "[Food Raw] Mushrooms", "[Food Raw] Vegetables",
+        "[Food Raw] Insects", "[Food Raw] Herbs", "[Food Raw] Grain",
+        "[Crafting] Sea Marrow", "[Food Raw] Fish", "[Mat Raw] Algae",
+    },
+    "ores": set(),
+}
+_SB_NATIVE = {
+    "deposits": {
+        "[Mat Raw] Stone", "[Mat Raw] Clay", "[Mat Raw] Reeds",
+        "[Mat Raw] Plant Fiber", "[Food Raw] Berries", "[Food Raw] Mushrooms",
+        "[Food Raw] Roots", "[Food Raw] Meat", "[Food Raw] Herbs",
+        "[Food Raw] Grain", "[Crafting] Sea Marrow", "[Food Raw] Fish",
+        "[Mat Raw] Algae",
+    },
+    "ores": {"[Crafting] Coal", "[Metal] Copper Ore", "[Mat Raw] Salt"},
+}
+_CG_NATIVE = {
+    "deposits": {
+        "[Mat Raw] Clay", "[Mat Raw] Reeds", "[Food Raw] Berries",
+        "[Food Raw] Roots", "[Food Raw] Insects", "[Food Raw] Fish",
+        "[Mat Raw] Algae", "[Mat Raw] Scales",
+    },
+    "ores": {"[Crafting] Coal"},
+}
+_AT_NATIVE = {
+    "deposits": {
+        "[Mat Raw] Clay", "[Mat Raw] Plant Fiber", "[Mat Raw] Leather",
+        "[Food Raw] Roots", "[Food Raw] Vegetables", "[Food Raw] Eggs",
+        "[Food Raw] Fish", "[Mat Raw] Algae",
+    },
+    "ores": {"[Metal] Copper Ore", "[Crafting] Coal", "[Mat Raw] Salt"},
+}
+_RR_NATIVE = {
+    "deposits": {
+        "[Mat Raw] Clay", "[Mat Raw] Reeds", "[Food Raw] Herbs",
+        "[Food Raw] Grain", "[Food Raw] Insects", "[Crafting] Sea Marrow",
+        "[Food Raw] Fish", "[Mat Raw] Algae",
+    },
+    "ores": {"[Crafting] Coal", "[Metal] Copper Ore"},
+}
+_BF_NATIVE = {
+    "deposits": {
+        "[Mat Raw] Clay", "[Mat Raw] Reeds", "[Food Raw] Grain",
+        "[Food Raw] Roots", "[Food Raw] Vegetables", "[Food Raw] Berries",
+        "[Food Raw] Herbs", "[Food Raw] Fish", "[Mat Raw] Algae",
+    },
+    "ores": {"[Metal] Copper Ore"},
+}
+
+_BIOME_NATIVE_RESOURCES: dict[str, dict[str, set[str]]] = {
+    "Royal Woodlands": _RW_NATIVE,
+    "Forest": _RW_NATIVE,
+    "Coral Forest": _CF_NATIVE,
+    "The Marshlands": _ML_NATIVE,
+    "Marshlands": _ML_NATIVE,
+    "Moorlands": _SO_NATIVE,
+    "Scarlet Orchard": _SO_NATIVE,
+    "Cursed Royal Woodlands": _CRW_NATIVE,
+    "Cursed Forest": _CRW_NATIVE,
+    "Sealed Biome": _SB_NATIVE,
+    "Sealed Forest": _SB_NATIVE,
+    "Coastal Grove": _CG_NATIVE,
+    "Bay": _CG_NATIVE,
+    "Ashen Thicket": _AT_NATIVE,
+    "Wasteland": _AT_NATIVE,
+    "Rocky Ravine": _RR_NATIVE,
+    "Cave": _RR_NATIVE,
+    "Bamboo Flats": _BF_NATIVE,
+    "Poro Biome": _BF_NATIVE,
+}
+
+_DEPOSIT_KEYWORD_GOOD_MAP: list[tuple[tuple[str, ...], str]] = [
+    (("dewberry", "berries", "berry", "briar"), "[Food Raw] Berries"),
+    (("broccoli", "cabbage", "vegetables", "vegetable"), "[Food Raw] Vegetables"),
+    (("mushroom", "shroom", "fung"), "[Food Raw] Mushrooms"),
+    (("root",), "[Food Raw] Roots"),
+    (("grain", "wheat", "barley"), "[Food Raw] Grain"),
+    (("herb",), "[Food Raw] Herbs"),
+    (("flax", "fiber", "fibre", "cotton"), "[Mat Raw] Plant Fiber"),
+    (("reed", "cattail", "rush"), "[Mat Raw] Reeds"),
+    (("clay",), "[Mat Raw] Clay"),
+    (("stone", "boulder", "rock", "moss rock"), "[Mat Raw] Stone"),
+    (("boar", "meat", "deer", "dead", "carcass", "leech"), "[Food Raw] Meat"),
+    (("egg", "nest", "hatchery"), "[Food Raw] Eggs"),
+    (("worm", "snail", "insect", "beetle", "termites"), "[Food Raw] Insects"),
+    (("leather", "hide"), "[Mat Raw] Leather"),
+    (("sea marrow", "marrow"), "[Crafting] Sea Marrow"),
+    (("copper",), "[Metal] Copper Ore"),
+    (("coal",), "[Crafting] Coal"),
+    (("salt",), "[Mat Raw] Salt"),
+    (("fish", "trout", "eel", "carp"), "[Food Raw] Fish"),
+    (("algae", "kelp", "seaweed"), "[Mat Raw] Algae"),
+    (("scale",), "[Mat Raw] Scales"),
+]
+
+
+def _resolve_deposit_names_detailed(
+    deposit_names: set[str] | list[str],
+    db: GameDB,
+) -> tuple[set[str], set[str], dict[str, set[str]]]:
+    """Map discovered deposit/ore/lake IDs to (primary_goods, byproduct_goods, byproduct_sources)."""
+    primary: set[str] = set()
+    byproducts: set[str] = set()
+    sources: dict[str, set[str]] = {}
+    all_goods = db.all_goods()
+    live_deposits = db.db.get("deposits") or {}
+
+    for raw in deposit_names:
+        if not raw:
+            continue
+        if raw in all_goods:
+            primary.add(raw)
+            continue
+        ldep = live_deposits.get(raw)
+        if isinstance(ldep, dict) and ldep.get("primaryGood"):
+            pg = str(ldep["primaryGood"])
+            primary.add(pg)
+            for ep in ldep.get("extraGoods") or []:
+                if isinstance(ep, dict) and ep.get("good"):
+                    eg = str(ep["good"])
+                    byproducts.add(eg)
+                    sources.setdefault(eg, set()).add(pg)
+            continue
+
+        matched_primary: set[str] = set()
+        low = str(raw).lower()
+        for gid, gm in all_goods.items():
+            clean_en = re.sub(r"^\[[^\]]+\]\s*", "", str(gm.get("en", ""))).lower()
+            if clean_en and len(clean_en) > 3 and re.search(rf"\b{re.escape(clean_en)}\b", low):
+                matched_primary.add(gid)
+        for kws, gid in _DEPOSIT_KEYWORD_GOOD_MAP:
+            if any(k in low for k in kws):
+                matched_primary.add(gid)
+        primary.update(matched_primary)
+        for pg in matched_primary:
+            for eg, _ch in _DEPOSIT_BYPRODUCTS.get(pg, ()):
+                byproducts.add(eg)
+                sources.setdefault(eg, set()).add(pg)
+
+    pure_byproducts = byproducts - primary
+    return primary, pure_byproducts, sources
+
+
+def _resolve_deposit_names_to_goods(deposit_names: set[str] | list[str], db: GameDB) -> set[str]:
+    """Map discovered deposit/ore/lake model IDs to canonical game good IDs (primary + byproducts)."""
+    primary, byproducts, _ = _resolve_deposit_names_detailed(deposit_names, db)
+    return primary | byproducts
+
+
+NON_TRADEABLE_GOODS: set[str] = {
+    "Blight Fuel",
+    "Purging Fire",
+    "[Water] Drizzle Water",
+    "[Water] Clearance Water",
+    "[Water] Storm Water",
+    "[Other] Fuel Rod",
+    "[WE] Fuel Core",
+    "[Valuable] Thunderblight Shard",
+    "Hearth Parts",
+}
+
+_DEPOSIT_BYPRODUCTS: dict[str, tuple[tuple[str, float], ...]] = {
+    "[Mat Raw] Clay": (("[Mat Raw] Reeds", 0.30), ("[Food Raw] Roots", 0.20), ("[Metal] Copper Ore", 0.15)),
+    "[Mat Raw] Stone": (("[Food Raw] Roots", 0.30), ("[Mat Raw] Clay", 0.25), ("[Food Raw] Insects", 0.20)),
+    "[Crafting] Sea Marrow": (("[Mat Raw] Stone", 0.35), ("[Food Raw] Insects", 0.20), ("[Valuable] Ancient Tablet", 0.05)),
+    "[Mat Raw] Plant Fiber": (("[Food Raw] Insects", 0.30), ("[Food Raw] Herbs", 0.25), ("[Food Raw] Grain", 0.20)),
+    "[Mat Raw] Reeds": (("[Mat Raw] Clay", 0.35), ("[Food Raw] Roots", 0.25), ("[Food Raw] Eggs", 0.15)),
+    "[Food Raw] Berries": (("[Mat Raw] Plant Fiber", 0.30), ("[Crafting] Dye", 0.25), ("[Mat Raw] Wood", 0.20)),
+    "[Food Raw] Vegetables": (("[Food Raw] Insects", 0.30), ("[Food Raw] Roots", 0.25), ("[Mat Raw] Plant Fiber", 0.20)),
+    "[Food Raw] Mushrooms": (("[Food Raw] Insects", 0.30), ("[Food Raw] Herbs", 0.25), ("[Mat Raw] Leather", 0.15)),
+    "[Food Raw] Roots": (("[Food Raw] Herbs", 0.25), ("[Mat Raw] Clay", 0.20), ("[Food Raw] Insects", 0.20)),
+    "[Food Raw] Grain": (("[Mat Raw] Plant Fiber", 0.30), ("[Food Raw] Roots", 0.20), ("[Food Raw] Insects", 0.20)),
+    "[Food Raw] Herbs": (("[Food Raw] Berries", 0.25), ("[Food Raw] Roots", 0.25), ("[Food Raw] Insects", 0.20)),
+    "[Food Raw] Meat": (("[Mat Raw] Leather", 0.45), ("[Food Raw] Eggs", 0.25), ("[Food Raw] Insects", 0.25), ("[Crafting] Sea Marrow", 0.15)),
+    "[Food Raw] Eggs": (("[Food Raw] Meat", 0.30), ("[Mat Raw] Leather", 0.20), ("[Food Raw] Insects", 0.20)),
+    "[Food Raw] Insects": (("[Mat Raw] Leather", 0.20), ("[Food Raw] Meat", 0.20), ("[Food Raw] Herbs", 0.15)),
+    "[Food Raw] Fish": (("[Mat Raw] Scales", 0.35), ("[Mat Raw] Algae", 0.25), ("[Metal] Copper Ore", 0.15)),
+    "[Mat Raw] Algae": (("[Food Raw] Fish", 0.30), ("[Food Raw] Herbs", 0.25), ("[Mat Raw] Salt", 0.15)),
+    "[Mat Raw] Scales": (("[Food Raw] Fish", 0.30), ("[Crafting] Sea Marrow", 0.20), ("[Metal] Copper Ore", 0.20)),
+    "[Crafting] Coal": (("[Mat Raw] Stone", 0.30), ("[Metal] Copper Ore", 0.20)),
+    "[Metal] Copper Ore": (("[Mat Raw] Clay", 0.25), ("[Mat Raw] Stone", 0.25), ("[Metal] Crystalized Dew", 0.10)),
+    "[Mat Raw] Salt": (("[Mat Raw] Stone", 0.25), ("[Mat Raw] Clay", 0.20), ("[Crafting] Coal", 0.15)),
+}
 _BIOME_SCARCE_GOODS: dict[str, set[str]] = {
     "Moorlands": {"[Valuable] Ancient Tablet", "[Tools] Simple Tools", "[Mat Raw] Stone", "[Mat Raw] Wood"},
     "Scarlet Orchard": {"[Valuable] Ancient Tablet", "[Tools] Simple Tools", "[Mat Raw] Stone", "[Mat Raw] Wood"},
@@ -318,16 +537,56 @@ def amber_unit_scale(db: GameDB) -> float:
     return max(1.0, raw)
 
 
-def biome_resource_profile(biome: str, db: GameDB) -> dict[str, Any]:
-    """Return biome renewability & scarcity traits derived from game DB + AtS biome rules."""
+def biome_resource_profile(
+    biome: str,
+    db: GameDB,
+    live_biome_resources: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Return biome renewability, native deposits/ores, soil & scarcity traits."""
     binfo = db.db.get("biomes", {}).get(biome, {})
-    tree_goods = set(binfo.get("treeGoods") or [])
+    native_fb = _BIOME_NATIVE_RESOURCES.get(biome, {})
+    live_res = live_biome_resources if (live_biome_resources and (live_biome_resources.get("depositGoods") or live_biome_resources.get("treeGoods") or live_biome_resources.get("oreGoods"))) else None
+
+    if live_res:
+        tree_goods = {str(x) for x in (live_res.get("treeGoods") or []) if x}
+        dep_goods = {str(x) for x in (live_res.get("depositGoods") or []) if x}
+        dep_extra = {str(x) for x in (live_res.get("depositExtraGoods") or []) if x}
+        ore_goods = {str(x) for x in (live_res.get("oreGoods") or []) if x}
+        no_soil = not bool(live_res.get("hasFertileSoil", True))
+    else:
+        tree_goods = set(binfo.get("treeGoods") or [])
+        dep_goods = set(binfo.get("depositGoods") or native_fb.get("deposits") or [])
+        dep_extra = set(binfo.get("depositExtraGoods") or [])
+        ore_goods = set(binfo.get("oreGoods") or native_fb.get("ores") or [])
+        no_soil = (biome in _NO_FERTILE_SOIL_BIOMES) if "hasFertileSoil" not in binfo else (not bool(binfo.get("hasFertileSoil")))
+
+    byproduct_sources: dict[str, set[str]] = {}
+    if not dep_extra:
+        for pg in (dep_goods | ore_goods):
+            for eg, _ch in _DEPOSIT_BYPRODUCTS.get(pg, ()):
+                dep_extra.add(eg)
+                byproduct_sources.setdefault(eg, set()).add(pg)
+    else:
+        for pg in (dep_goods | ore_goods):
+            for eg, _ch in _DEPOSIT_BYPRODUCTS.get(pg, ()):
+                if eg in dep_extra:
+                    byproduct_sources.setdefault(eg, set()).add(pg)
+
     scarce = set(_BIOME_SCARCE_GOODS.get(biome, set()))
+    primary_raw = tree_goods | dep_goods | ore_goods
+    pure_byproducts = dep_extra - primary_raw
+    native_raw = primary_raw | dep_extra
     return {
         "biome": biome,
         "renewable_tree_goods": tree_goods,
+        "deposit_goods": dep_goods,
+        "deposit_extra_goods": pure_byproducts,
+        "ore_goods": ore_goods,
+        "primary_raw_goods": primary_raw,
+        "native_raw_goods": native_raw,
+        "byproduct_sources": {k: sorted(v) for k, v in byproduct_sources.items()},
         "wood_scarce": biome in _WOOD_SCARCE_BIOMES,
-        "no_fertile_soil": biome in _NO_FERTILE_SOIL_BIOMES,
+        "no_fertile_soil": no_soil,
         "scarce_goods": scarce,
     }
 
@@ -447,8 +706,12 @@ def compute_strategic_reserves(
         hard_locked = False
         reasons: list[str] = []
 
-        # 1. Core / Irreplaceable / Quest-critical assets
-        if g == "[Mat Processed] Parts":
+        # 1. Core / Irreplaceable / Unsellable / Quest-critical assets
+        if g in NON_TRADEABLE_GOODS:
+            reserve = stock
+            hard_locked = True
+            reasons.append("商人拒收/不可交易物资（跳过出售）")
+        elif g == "[Mat Processed] Parts":
             reserve = max(stock, 18) if (snap.year <= 5 or rep_left > 3.0) else 10
             hard_locked = True
             reasons.append("不可再生基建零部件")
@@ -1054,7 +1317,7 @@ def build_settlement_context(
     archetype: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Assemble unified 8-way settlement context for cross-system evaluators."""
-    bprof = biome_resource_profile(snap.biome, db)
+    bprof = biome_resource_profile(snap.biome, db, live_biome_resources=snap.biome_resources)
     mods = prestige_modifiers(snap.prestige)
 
     available_deposits: set[str] = set()
@@ -1063,6 +1326,8 @@ def build_settlement_context(
         available_deposits.update(gl.ore or [])
         available_deposits.update(gl.lakes or [])
         available_deposits.update(gl.springs or [])
+    discovered_primary_goods, discovered_byproduct_goods, discovered_bp_sources = _resolve_deposit_names_detailed(available_deposits, db)
+    discovered_raw_goods = discovered_primary_goods | discovered_byproduct_goods
 
     active_species = {r: sp for r, sp in snap.species.items() if sp.population > 0}
     all_races = set((db.db.get("races") or {}).keys())
@@ -1151,10 +1416,26 @@ def build_settlement_context(
         if not o.picked and not o.is_failed and not o.completed and (o.started or o.seen) and o.picks
     )
 
+    biome_tree_goods = set(bprof.get("renewable_tree_goods") or set())
+    biome_primary_raw_goods = set(bprof.get("primary_raw_goods") or set())
+    biome_byproduct_raw_goods = set(bprof.get("deposit_extra_goods") or set())
+    biome_native_raw_goods = set(bprof.get("native_raw_goods") or set())
+    map_available_raw_goods = biome_native_raw_goods | discovered_raw_goods | producible_goods
+
     return {
         "biome": snap.biome,
         "biome_profile": bprof,
+        "biome_tree_goods": biome_tree_goods,
+        "biome_primary_raw_goods": biome_primary_raw_goods,
+        "biome_byproduct_raw_goods": biome_byproduct_raw_goods,
+        "biome_byproduct_sources": dict(bprof.get("byproduct_sources") or {}),
+        "biome_native_raw_goods": biome_native_raw_goods,
         "available_deposits": available_deposits,
+        "discovered_primary_goods": discovered_primary_goods,
+        "discovered_byproduct_goods": discovered_byproduct_goods,
+        "discovered_byproduct_sources": {k: sorted(v) for k, v in discovered_bp_sources.items()},
+        "discovered_raw_goods": discovered_raw_goods,
+        "map_available_raw_goods": map_available_raw_goods,
         "prestige": snap.prestige,
         "mods": mods,
         "hostility_level": snap.hostility.level,
