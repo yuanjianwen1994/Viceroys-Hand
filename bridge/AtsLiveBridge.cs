@@ -134,7 +134,7 @@ namespace AtsLiveBridge
     public sealed class BridgeBehaviour : MonoBehaviour
     {
         private const int Port = 27182;
-        private const string BridgeVersion = "1.7.0";
+        private const string BridgeVersion = "1.8.0";
         private static readonly JsonSerializerSettings SafeJsonSettings = new JsonSerializerSettings
         {
             ReferenceLoopHandling = ReferenceLoopHandling.Ignore,
@@ -861,6 +861,85 @@ namespace AtsLiveBridge
                 }
                 db["difficulties"] = diffs;
 
+                // Capital Structures & Smoldering City Upgrades
+                var capStructs = new Dictionary<string, object>();
+                if (settings.capitalStructures != null)
+                {
+                    foreach (var cs in settings.capitalStructures)
+                    {
+                        if (cs == null) continue;
+                        var uNames = new List<string>();
+                        if (cs.upgrades != null)
+                        {
+                            foreach (var u in cs.upgrades)
+                            {
+                                if (u != null) uNames.Add(u.Name);
+                            }
+                        }
+                        capStructs[cs.Name] = new Dictionary<string, object>
+                        {
+                            { "id", cs.Name },
+                            { "displayName", SafeText(cs.displayName) },
+                            { "upgrades", uNames }
+                        };
+                    }
+                }
+                db["capital_structures"] = capStructs;
+
+                var capUpgrades = new Dictionary<string, object>();
+                if (settings.capitalUpgrades != null)
+                {
+                    foreach (var cu in settings.capitalUpgrades)
+                    {
+                        if (cu == null) continue;
+                        var priceDict = new Dictionary<string, int>();
+                        if (cu.price != null)
+                        {
+                            foreach (var pr in cu.price)
+                            {
+                                if (pr != null && pr.currency != null)
+                                    priceDict[pr.currency.Name] = pr.amount;
+                            }
+                        }
+                        var rews = new List<object>();
+                        if (cu.rewards != null)
+                        {
+                            foreach (var rw in cu.rewards)
+                            {
+                                if (rw == null) continue;
+                                var tname = rw.GetType().Name;
+                                if (tname.EndsWith("MetaRewardModel"))
+                                    tname = tname.Substring(0, tname.Length - "MetaRewardModel".Length);
+                                else if (tname.EndsWith("MetaReward"))
+                                    tname = tname.Substring(0, tname.Length - "MetaReward".Length);
+                                string rDisp = "";
+                                string rDesc = "";
+                                try { rDisp = rw.DisplayName ?? ""; } catch { }
+                                try { rDesc = rw.Description ?? ""; } catch { }
+                                rews.Add(new Dictionary<string, object>
+                                {
+                                    { "type", tname },
+                                    { "id", rw.Name },
+                                    { "displayName", rDisp },
+                                    { "description", rDesc }
+                                });
+                            }
+                        }
+                        bool hasAccess = true;
+                        try { hasAccess = cu.HasAccessTo(); } catch { }
+                        capUpgrades[cu.Name] = new Dictionary<string, object>
+                        {
+                            { "id", cu.Name },
+                            { "required_level", cu.requiredLevel },
+                            { "dlc", (int)cu.dlc },
+                            { "hasAccess", hasAccess },
+                            { "price", priceDict },
+                            { "rewards", rews }
+                        };
+                    }
+                }
+                db["capital_upgrades"] = capUpgrades;
+
                 _dbBytes = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(db, SafeJsonSettings));
                 _dbBuilt = true;
                 BridgeLog.Write("Built live static DB: buildings=" + buildings.Count + " goods=" + goods.Count + " effects=" + effects.Count);
@@ -876,6 +955,7 @@ namespace AtsLiveBridge
         {
             var root = new Dictionary<string, object>();
             root["mode"] = "world_or_menu";
+            root["bridgeVersion"] = BridgeVersion;
             root["timestamp"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             try
             {
@@ -889,6 +969,41 @@ namespace AtsLiveBridge
                         root["gameConditions"] = ms.GameConditions;
                         root["economy"] = ms.Economy;
                         root["level"] = ms.Level;
+                        root["perks"] = ms.Perks;
+                        root["capitalState"] = ms.Capital;
+                        root["isIronman"] = ms.State != null && ms.State.isIronman;
+                        if (ms.Content != null)
+                        {
+                            root["content"] = new Dictionary<string, object>
+                            {
+                                { "races", ms.Content.races },
+                                { "buildings", ms.Content.buildings }
+                            };
+                        }
+                    }
+                    var mps = mc.MetaServices.MetaPerksService;
+                    if (mps != null)
+                    {
+                        try { root["basePreparationPoints"] = mps.GetBasePreparationPoints(); } catch { }
+                        try { root["caravansAmount"] = mps.GetCaravansAmount(); } catch { }
+                    }
+                    var wss = mc.MetaServices.WorldStateService;
+                    if (wss != null)
+                    {
+                        try { root["worldEffects"] = wss.CycleEffects; } catch { }
+                    }
+                }
+            }
+            catch { }
+            try
+            {
+                var wc = WorldController.Instance;
+                if (wc != null && wc.WorldServices != null && wc.WorldServices.Loaded)
+                {
+                    var ws = wc.WorldServices;
+                    if (ws.WorldEmbarkService != null)
+                    {
+                        try { root["bonusPreparationPoints"] = ws.WorldEmbarkService.GetBonusPreparationPoints(); } catch { }
                     }
                 }
             }
@@ -1852,6 +1967,33 @@ namespace AtsLiveBridge
             {
                 root["sectionErrors"] = sectionErrors;
             }
+            try
+            {
+                var mc = MetaController.Instance;
+                if (mc != null && mc.MetaServices != null && mc.MetaServices.Loaded)
+                {
+                    var ms = mc.MetaServices.MetaStateService;
+                    if (ms != null)
+                    {
+                        var metaObj = new Dictionary<string, object>();
+                        metaObj["level"] = ms.Level;
+                        metaObj["economy"] = ms.Economy;
+                        metaObj["capitalState"] = ms.Capital;
+                        metaObj["perks"] = ms.Perks;
+                        metaObj["isIronman"] = ms.State != null && ms.State.isIronman;
+                        if (ms.Content != null)
+                        {
+                            metaObj["content"] = new Dictionary<string, object>
+                            {
+                                { "races", ms.Content.races },
+                                { "buildings", ms.Content.buildings }
+                            };
+                        }
+                        root["meta"] = metaObj;
+                    }
+                }
+            }
+            catch { }
             return JsonConvert.SerializeObject(root, SafeJsonSettings);
         }
 
@@ -2013,12 +2155,21 @@ namespace AtsLiveBridge
                     });
                 }
             }
+            int minGrade = (rm.type == ResourceSize.Small) ? 1 : 2;
+            try
+            {
+                if (rm.minGradeToCollect != null) minGrade = rm.minGradeToCollect.level;
+            }
+            catch { }
             return new Dictionary<string, object>
             {
                 { "id", rm.Name },
                 { "kind", kind },
                 { "primaryGood", pGood },
-                { "extraGoods", extras }
+                { "extraGoods", extras },
+                { "resourceSize", rm.type.ToString() },
+                { "minGrade", minGrade },
+                { "charges", rm.charges }
             };
         }
 

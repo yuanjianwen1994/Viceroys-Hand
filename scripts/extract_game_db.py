@@ -5,6 +5,7 @@ import json
 import os
 import pathlib
 import re
+import struct
 from typing import Any
 
 import UnityPy
@@ -464,7 +465,7 @@ def build_verified_game_db(loca: dict[str, dict[str, str]]) -> dict[str, Any]:
         "Harvester Camp": {
             "type": "Camp", "workplaces": 2, "locaKey": "Building_HarvesterCamp_Name",
             "cost": {W_WOOD: 5, M_PARTS: 2},
-            "recipes": [_recipe(W_FIBER, 1, 2, 16.0), _recipe(W_REEDS, 1, 2, 16.0)],
+            "recipes": [_recipe(W_FIBER, 1, 2, 16.0), _recipe(W_REEDS, 1, 2, 16.0), _recipe(W_LEATHER, 1, 2, 16.0)],
         },
         "Primitive Forager's Camp": {
             "type": "GathererHut", "workplaces": 2, "locaKey": "Building_PrimitiveForagersCamp_Name",
@@ -1253,6 +1254,306 @@ def build_verified_game_db(loca: dict[str, dict[str, str]]) -> dict[str, Any]:
     }
 
 
+class _AssetReader:
+    """Minimal binary reader for Unity ScriptableObjects without TypeTree."""
+
+    def __init__(self, data: bytes) -> None:
+        self.d = data
+        self.o = 0
+
+    def align(self) -> None:
+        self.o = (self.o + 3) & ~3
+
+    def i32(self) -> int:
+        v = struct.unpack_from("<i", self.d, self.o)[0]
+        self.o += 4
+        return v
+
+    def f32(self) -> float:
+        v = struct.unpack_from("<f", self.d, self.o)[0]
+        self.o += 4
+        return v
+
+    def b1(self) -> bool:
+        v = self.d[self.o] != 0
+        self.o += 1
+        return v
+
+    def pptr(self) -> tuple[int, int]:
+        fid, pid = struct.unpack_from("<iq", self.d, self.o)
+        self.o += 12
+        return fid, pid
+
+    def string(self) -> str:
+        n = self.i32()
+        if n <= 0:
+            return ""
+        s = self.d[self.o : self.o + n].decode("utf-8", errors="replace")
+        self.o += n
+        self.align()
+        return s
+
+    def skip_so_header(self) -> str:
+        self.pptr()
+        self.i32()
+        self.pptr()
+        name = self.string()
+        self.i32()  # Odin SerializationData format
+        nb = self.i32()
+        self.o += nb
+        self.align()
+        for _ in range(self.i32()):
+            self.pptr()
+        self.string()
+        self.pptr()
+        for _ in range(self.i32()):
+            self.pptr()
+        for _ in range(self.i32()):
+            self.string()
+        for _ in range(self.i32()):
+            self.string()
+            self.i32()
+            self.string()
+        return name
+
+
+_REWARD_FALLBACK_ZH: dict[str, str] = {
+    "Meta Reward Custom Game Activation": "解锁自定义游戏模式",
+    "Meta Reward Daily Challenge": "解锁每日挑战模式",
+    "Meta Reward Faction Blue": "解锁被盗钥匙先锋贸易路线",
+    "Meta Reward Faction Green": "解锁第一黎明公司贸易路线",
+    "Meta Reward Faction Orange": "解锁黄铜指令贸易路线",
+    "Meta Reward Embark Blueprint Herbalist": "解锁出发携带：草药师营地蓝图",
+    "Meta Reward Embark Blueprint Forager": "解锁出发携带：采集者营地蓝图",
+    "Meta Reward Embark Blueprint Trapper": "解锁出发携带：捕猎者营地蓝图",
+    "Meta Reward Embark Blueprint Fishing Hut": "解锁出发携带：渔夫小屋蓝图",
+    "Meta Reward Embark Blueprint Small Farm": "解锁出发携带：小型农场蓝图",
+    "Meta Reward Embark Blueprint Plantation": "解锁出发携带：种植园蓝图",
+    "Meta Reward Embark Blueprint Herb Garden": "解锁出发携带：草药园蓝图",
+    "Meta Reward Embark Villagers": "解锁出发携带：额外村民 +3",
+    "Meta Reward Guaranteed Pipes": "所有商队开局固定携带 管道 ×6",
+    "Meta Reward Guaranteed Planks": "所有商队开局固定携带 木板 ×7",
+    "Meta Reward Guaranteed Bricks": "所有商队开局固定携带 砖块 ×7",
+    "Meta Reward Guaranteed Fabric": "所有商队开局固定携带 布料 ×7",
+    "Meta Reward Essential Field Kitchen": "永久解锁基础建筑：战地厨房",
+    "Meta Reward Essential Human House": "永久解锁基础建筑：人类住宅",
+    "Meta Reward Essential Beaver House": "永久解锁基础建筑：海狸住宅",
+    "Meta Reward Essential Lizard House": "永久解锁基础建筑：蜥蜴屋",
+    "Meta Reward Essential Harpy House": "永久解锁基础建筑：鸟身女怪屋",
+    "Meta Reward Essential Fox House": "永久解锁基础建筑：狐狸屋",
+    "Meta Reward Essential Bat House": "永久解锁基础建筑：蝙蝠屋",
+    "Meta Reward Embark Perk Ale 3pm": "解锁出发效果：麦酒供给 +3/分",
+    "Meta Reward Embark Perk Training Gear 3pm": "解锁出发效果：训练装备供给 +3/分",
+    "Meta Reward Embark Perk Wine 3pm": "解锁出发效果：葡萄酒供给 +3/分",
+    "Meta Reward Embark Perk Cosmetics 3pm": "解锁出发效果：化妆品供给 +3/分",
+    "Meta Reward Embark Perk Scrolls 3pm": "解锁出发效果：卷轴供给 +3/分",
+    "Meta Reward Embark Perk Incense 3pm": "解锁出发效果：熏香供给 +3/分",
+    "Meta Reward Embark Goods Amber": "解锁出发携带：琥珀",
+    "Meta Reward Embark Goods Provisions": "解锁出发携带：补给品",
+    "Meta Reward Embark Goods Planks": "解锁出发携带：木板",
+    "Meta Reward Embark Goods Bricks": "解锁出发携带：砖块",
+    "Meta Reward Embark Goods Fabric": "解锁出发携带：布料",
+    "Meta Reward Embark Goods Parts": "解锁出发携带：零件",
+    "Meta Reward Embark Goods Stone": "解锁出发携带：石材",
+    "Meta Reward Embark Goods Clay": "解锁出发携带：粘土",
+    "Meta Reward Embark Goods Coal": "解锁出发携带：煤炭",
+    "Meta Reward Embark Goods Oil": "解锁出发携带：油",
+    "Meta Reward Embark Goods Vegetables": "解锁出发携带：蔬菜",
+    "Meta Reward Embark Goods Meat": "解锁出发携带：肉",
+    "Meta Reward Passive Humans": "解锁人类开局显现被动效果",
+    "Meta Reward Passive Beavers": "解锁海狸开局显现被动效果",
+    "Meta Reward Passive Lizards": "解锁蜥蜴开局显现被动效果",
+    "Meta Reward Passive Harpies": "解锁鸟身女怪开局显现被动效果",
+    "Meta Reward Passive Foxes": "解锁狐狸开局显现被动效果",
+    "Meta Reward Passive Frogs": "解锁青蛙开局显现被动效果",
+    "Meta Reward Passive Bats": "解锁蝙蝠开局显现被动效果",
+}
+
+
+def extract_sharedassets_models(
+    game_data_dir: pathlib.Path,
+    loca: dict[str, dict[str, str]],
+) -> dict[str, Any]:
+    """Extract deposits, lakes, capital structures, and Smoldering City upgrades from sharedassets0."""
+    ggm_path = game_data_dir / "globalgamemanagers.assets"
+    sa0_path = game_data_dir / "sharedassets0.assets"
+    if not ggm_path.exists() or not sa0_path.exists():
+        return {}
+
+    env = UnityPy.load(str(ggm_path), str(sa0_path))
+    sf0 = [sf for fn, sf in env.files.items() if "sharedassets0" in fn.lower()][0]
+
+    script_names: dict[tuple[str, int], str] = {}
+    for fn, sf in env.files.items():
+        bname = pathlib.Path(fn).name.lower()
+        for pid, obj in sf.objects.items():
+            if obj.type.name == "MonoScript":
+                d = obj.read()
+                script_names[(bname, pid)] = getattr(d, "m_ClassName", "")
+
+    externals = [pathlib.Path(e.path).name.lower() for e in sf0.externals]
+    mb_info: dict[int, tuple[str, str, bytes]] = {}
+    for pid, obj in sf0.objects.items():
+        if obj.type.name != "MonoBehaviour":
+            continue
+        raw = obj.get_raw_data()
+        if len(raw) < 32:
+            continue
+        s_fid, s_pid = struct.unpack_from("<iq", raw, 16)
+        ext_base = externals[s_fid - 1] if 0 < s_fid <= len(externals) else "sharedassets0.assets"
+        cn = script_names.get((ext_base, s_pid), "")
+        nlen = struct.unpack_from("<i", raw, 28)[0]
+        nm = raw[32 : 32 + nlen].decode("utf-8", errors="ignore") if 0 <= nlen < 256 else ""
+        mb_info[pid] = (cn, nm, raw)
+
+    def ref_name(pptr: tuple[int, int]) -> str:
+        _, rpid = pptr
+        if rpid == 0:
+            return ""
+        return mb_info.get(rpid, ("", "", b""))[1]
+
+    # 1. RecipeGradeModel levels
+    grade_levels: dict[int, int] = {}
+    for pid, (cn, _, raw) in mb_info.items():
+        if cn == "RecipeGradeModel":
+            r = _AssetReader(raw)
+            r.skip_so_header()
+            r.pptr(); r.pptr(); r.pptr()
+            r.string()
+            r.b1(); r.align()
+            _order = r.i32()
+            grade_levels[pid] = r.i32()
+
+    # 2. Deposits & Lakes (size + minGradeToCollect)
+    res_size_map = {0: "Small", 1: "Large", 2: "Gigantic"}
+    deposits: dict[str, Any] = {}
+    for pid, (cn, nm, raw) in sorted(mb_info.items(), key=lambda x: x[1][1]):
+        if cn not in ("ResourceDepositModel", "LakeModel"):
+            continue
+        r = _AssetReader(raw)
+        r.skip_so_header()
+        r.b1(); r.align()
+        r.b1(); r.align()
+        r.i32(); r.i32()  # grid size
+        _prod_amt = r.i32()
+        primary_good = ref_name(r.pptr())
+        extras: list[dict[str, Any]] = []
+        for _ in range(r.i32()):
+            eg = ref_name(r.pptr())
+            eamt = r.i32()
+            ech = round(r.f32(), 4)
+            if eg:
+                extras.append({"good": eg, "amount": eamt, "chance": ech})
+        charges = r.i32()
+        rem = raw[r.o :]
+        res_size = "Small"
+        min_grade = 1
+        for off in range(0, len(rem) - 12, 4):
+            fid, gpid = struct.unpack_from("<iq", rem, off)
+            if fid == 0 and gpid in grade_levels:
+                min_grade = grade_levels[gpid]
+                if off >= 12:
+                    rs_idx = struct.unpack_from("<i", rem, off - 12)[0]
+                    res_size = res_size_map.get(rs_idx, "Small")
+                break
+        deposits[nm] = {
+            "id": nm,
+            "kind": "lake" if cn == "LakeModel" else "deposit",
+            "primaryGood": primary_good,
+            "extraGoods": extras,
+            "resourceSize": res_size,
+            "minGrade": min_grade,
+            "charges": charges,
+        }
+
+    # 3. CapitalStructureModel & CapitalUpgradeModel
+    loca_zh = loca.get("zh-CN", {})
+    loca_en = loca.get("en", {})
+    capital_structures: dict[str, Any] = {}
+    capital_upgrades: dict[str, Any] = {}
+    for pid, (cn, sname, raw) in sorted(mb_info.items(), key=lambda x: x[1][1]):
+        if cn != "CapitalStructureModel":
+            continue
+        r = _AssetReader(raw)
+        r.skip_so_header()
+        disp_key = r.string()
+        desc_key = r.string()
+        _logic = r.i32()
+        r.pptr()  # icon
+        upg_pids = [r.pptr()[1] for _ in range(r.i32())]
+        szh = loca_zh.get(disp_key, sname)
+        sen = loca_en.get(disp_key, sname)
+        upg_names: list[str] = []
+        for idx, upid in enumerate(upg_pids, 1):
+            if upid not in mb_info:
+                continue
+            _, unm, uraw = mb_info[upid]
+            upg_names.append(unm)
+            ur = _AssetReader(uraw)
+            ur.skip_so_header()
+            price: dict[str, int] = {}
+            for _ in range(ur.i32()):
+                cname = ref_name(ur.pptr())
+                camt = ur.i32()
+                if cname:
+                    price[cname] = camt
+            _iprice = [(ref_name(ur.pptr()), ur.i32()) for _ in range(ur.i32())]
+            req_lvl = ur.i32()
+            ur.pptr()  # icon
+            dlc = ur.i32()
+            ur.string(); ur.string()
+            ur.pptr(); ur.pptr(); ur.pptr()
+            rew_pids = [ur.pptr()[1] for _ in range(ur.i32())]
+            rewards_list: list[dict[str, Any]] = []
+            for rpid in rew_pids:
+                if rpid not in mb_info:
+                    continue
+                rcn, rnm, rraw = mb_info[rpid]
+                short_type = re.sub(r"MetaReward(?:Model)?$", "", rcn) or rcn
+                lkeys = [k.decode() for k in re.findall(rb"MetaReward_[A-Za-z0-9_]+", rraw)]
+                name_key = next((k for k in lkeys if k.endswith("_Name")), "")
+                desc_key_r = next((k for k in lkeys if k.endswith(("_Desc", "_Description"))), "")
+                raw_rzh = loca_zh.get(name_key) or ""
+                if "{0}" in raw_rzh or not raw_rzh:
+                    rzh = _REWARD_FALLBACK_ZH.get(rnm) or raw_rzh.replace("：{0}", "").replace("{0}", "").strip() or rnm
+                else:
+                    rzh = raw_rzh
+                ren = loca_en.get(name_key) or rnm
+                rdesc = loca_zh.get(desc_key_r) or ""
+                rewards_list.append({
+                    "type": short_type,
+                    "id": rnm,
+                    "zh": rzh,
+                    "en": ren,
+                    "desc_zh": rdesc,
+                })
+            capital_upgrades[unm] = {
+                "id": unm,
+                "structure_id": sname,
+                "structure_zh": szh,
+                "structure_en": sen,
+                "level_index": idx,
+                "required_level": req_lvl,
+                "dlc": dlc,
+                "price": price,
+                "rewards": rewards_list,
+            }
+        capital_structures[sname] = {
+            "id": sname,
+            "zh": szh,
+            "en": sen,
+            "displayKey": disp_key,
+            "descKey": desc_key,
+            "upgrades": upg_names,
+        }
+
+    return {
+        "deposits": deposits,
+        "capital_structures": capital_structures,
+        "capital_upgrades": capital_upgrades,
+    }
+
+
 def validate_against_saves(db: dict[str, Any], loca: dict[str, dict[str, str]]) -> dict[str, Any]:
     save_dir = pathlib.Path(os.environ.get("USERPROFILE", "")) / r"AppData\LocalLow\Eremite Games\Against the Storm"
     report: dict[str, Any] = {"checked": False}
@@ -1284,6 +1585,10 @@ def main() -> None:
         json.dumps(loca, ensure_ascii=False), encoding="utf-8"
     )
     db = build_verified_game_db(loca)
+    extra = extract_sharedassets_models(GAME_DIR / "Against the Storm_Data", loca)
+    for sec in ("deposits", "capital_structures", "capital_upgrades"):
+        if extra.get(sec):
+            db[sec] = extra[sec]
     (DATA_DIR / "game_db.json").write_text(
         json.dumps(db, ensure_ascii=False, indent=2), encoding="utf-8"
     )

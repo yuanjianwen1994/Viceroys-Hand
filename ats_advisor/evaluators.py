@@ -17,6 +17,8 @@ from ats_advisor.mechanics import (
     biome_resource_profile,
     blightrot_storm_forecast,
     build_settlement_context,
+    building_gathering_grade,
+    capital_perks_profile,
     collect_active_relic_missing_goods,
     collect_active_seal_goods,
     compute_strategic_reserves,
@@ -30,7 +32,7 @@ from ats_advisor.mechanics import (
     project_species_resolve,
     species_resolve_threshold,
 )
-from ats_advisor.models import DecisionRecommendation, EmbarkationState, SettlementSnapshot
+from ats_advisor.models import CapitalMetaState, DecisionRecommendation, EmbarkationState, SettlementSnapshot
 
 
 def _has_building(snap: SettlementSnapshot, bname: str) -> bool:
@@ -180,9 +182,15 @@ def evaluate_blueprints(
     arch = archetype or detect_settlement_archetype(snap, db, lp_base)
     sctx = ctx or build_settlement_context(snap, db, lp_base, archetype=arch)
     mods = prestige_modifiers(snap.prestige)
+    cp = sctx.get("meta_perks") or capital_perks_profile(snap)
     bprof = biome_resource_profile(snap.biome, db, live_biome_resources=snap.biome_resources)
     shadow = lp_base.get("shadow_prices", {})
-    avail_deposits = available_deposit_goods(snap, db)
+    dep_grades = sctx.get("deposit_grades") or {}
+    min_grade_by_good = dict(dep_grades.get("min_grade_by_good") or {})
+    small_dep_goods = set(dep_grades.get("small_primary_goods") or set())
+    large_dep_goods = set(dep_grades.get("large_primary_goods") or set())
+    large_only_dep_goods = set(dep_grades.get("large_only_primary_goods") or set())
+    avail_deposits = small_dep_goods | large_dep_goods if (small_dep_goods or large_dep_goods) else available_deposit_goods(snap, db)
     rep_left = max(1.0, float(snap.reputation_to_win) - snap.reputation)
     real_glades = [g for g in snap.discovered_glades if g.model != "Available Field Resources"]
     is_early = snap.year == 1 and snap.season == 0 and len(real_glades) == 0
@@ -241,9 +249,12 @@ def evaluate_blueprints(
         mat_upgrades: list[tuple[float, str]] = []
         has_scaling_recipe = btype != "Workshop"
 
+        is_gathering_b = btype in ("GathererHut", "FishingHut", "Camp", "Mine") and bname != "Woodcutters Camp"
         for rec in recipes:
             g = str(rec.get("producedGood", ""))
             grade = int(rec.get("grade", 1))
+            if is_gathering_b and min_grade_by_good.get(g, 99) > grade:
+                continue
             gm = db.get_good(g)
             gcat = str(gm.get("category", ""))
 
@@ -298,7 +309,10 @@ def evaluate_blueprints(
                 reasons.append(f"高阶贸易变现包 {grade}星 {db.t(g)}")
             elif g == "[Packs] Pack of Provisions":
                 has_scaling_recipe = True
-                synergy += 1.4 * grade * (1.30 if snap.prestige >= 10 else 1.0)
+                prov_b = 1.4 * grade * (1.30 if snap.prestige >= 10 else 1.0)
+                if cp["has_meta"] and not cp["trade_routes_enabled"]:
+                    prov_b *= 0.4
+                synergy += prov_b
             elif g == "[Crafting] Flour":
                 has_scaling_recipe = True
                 wants_flour_food = any(n in species_needs for n in ("Biscuits", "Pie"))
@@ -368,21 +382,68 @@ def evaluate_blueprints(
             synergy += inst_score
             reasons.append(f"服务建筑满足 {', '.join(db.t(n) for n in prov)}（覆盖 {matched_pop} 人次）")
 
-        # 4. Farms / Gatherer Camps deposit & biome fit
+        # 4. Farms / Gatherer Camps deposit size & grade compatibility + biome fit
         if btype in ("GathererHut", "FishingHut", "Camp", "Mine"):
-            matched_raw = [r.get("producedGood") for r in recipes if r.get("producedGood") in avail_deposits]
-            if matched_raw:
-                synergy += 5.0
-                reasons.append(f"匹配已发现资源: {', '.join(db.t(g) for g in matched_raw[:2])}")
+            camp_grade = building_gathering_grade(bname, db)
+            matched_large = [
+                r.get("producedGood") for r in recipes
+                if int(r.get("grade", 1)) >= 2 and r.get("producedGood") in large_dep_goods
+            ]
+            matched_small = [
+                r.get("producedGood") for r in recipes
+                if int(r.get("grade", 1)) >= 1 and r.get("producedGood") in small_dep_goods
+            ]
+            blocked_large = [
+                r.get("producedGood") for r in recipes
+                if int(r.get("grade", 1)) < 2 and r.get("producedGood") in large_only_dep_goods
+            ]
+            is_upgraded_gatherer = (
+                btype in ("GathererHut", "FishingHut")
+                and camp_grade >= 2
+                and bname not in ("Stonecutter's Camp", "Harvester Camp")
+            )
+            if camp_grade < 2:
+                if matched_small:
+                    synergy += 4.5
+                    reasons.insert(0, f"匹配小型资源点: {', '.join(db.t(g) for g in matched_small[:2])}")
+                elif blocked_large:
+                    synergy -= 4.0
+                    reasons.insert(0, f"⚠️ 仅见大型资源点 ({', '.join(db.t(g) for g in blocked_large[:2])})，小型营地无法采集")
+                else:
+                    synergy -= 3.5
+                    reasons.insert(0, "当前已探索区暂无对应小型资源点")
+            elif is_upgraded_gatherer:
+                if matched_large:
+                    synergy += 7.5
+                    reasons.insert(0, f"📍 匹配大型资源点（小型营地无法采集）: {', '.join(db.t(g) for g in matched_large[:2])}")
+                elif matched_small:
+                    synergy += 2.2
+                    reasons.insert(0, f"目前仅见小型资源点: {', '.join(db.t(g) for g in matched_small[:2])}（后续大空地可发挥大型营地优势）")
+                else:
+                    synergy -= 3.5
+                    reasons.insert(0, "当前已探索区暂无对应资源点（偏赌博）")
             else:
-                synergy -= 3.5
-                reasons.append("当前已探索区暂无对应资源点（偏赌博）")
+                matched_any = list(dict.fromkeys(matched_large + matched_small))
+                if not matched_any:
+                    matched_any = [r.get("producedGood") for r in recipes if r.get("producedGood") in avail_deposits]
+                if matched_any:
+                    synergy += 5.5 if matched_large else 5.0
+                    reasons.insert(0, f"匹配已发现资源: {', '.join(db.t(g) for g in matched_any[:2])}")
+                else:
+                    synergy -= 3.5
+                    reasons.insert(0, "当前已探索区暂无对应资源点（偏赌博）")
+            if btype == "Mine" and cp["has_meta"] and cp["mine_upgrades_enabled"]:
+                synergy += 1.0
+                reasons.append("✨ 火山城已解锁矿井深层升级")
         elif btype == "Farm":
             if bprof["no_fertile_soil"]:
                 synergy -= 12.0
                 reasons.append("⚠️ 当前生态无沃土（如沼泽地），农场几乎无法建造！")
             else:
                 synergy += 4.5 if snap.biome in ("Royal Woodlands", "Coral Forest", "Forest", "Bamboo Flats", "Poro Biome") else 2.5
+        elif btype in ("RainCatcher", "Extractor") and cp["has_meta"] and not cp["rainpunk_enabled"]:
+            synergy -= 6.0
+            reasons.append("⚠️ 火山城尚未解锁雨朋克发动机（黑曜石档案 Lv.6）")
 
         # 4b. Archetype alignment bonus
         any_need_match = any(
@@ -452,7 +513,7 @@ def evaluate_blueprints(
     reroll_note = ""
     amber = snap.goods.get("[Valuable] Amber", 0)
     reroll_cost = (10 if snap.prestige >= 4 else 5) + 5 * bp.rerolls_used
-    can_reroll = (bp.rerolls_left > 0) or (amber >= reroll_cost)
+    can_reroll = (bp.rerolls_left > 0) or (cp["blueprint_reroll_enabled"] and amber >= reroll_cost)
     if best["score"] < 4.5 and can_reroll:
         if bp.rerolls_left > 0:
             reroll_note = f"当前最优得分偏低 ({best['score']})，且有 {bp.rerolls_left} 次免费重随机会，可考虑重随！"
@@ -781,6 +842,8 @@ def _score_effect_value(
     det = effect_detail or {}
     arch = archetype or detect_settlement_archetype(snap, db)
     sctx = ctx or build_settlement_context(snap, db, archetype=arch)
+    cp = sctx.get("meta_perks") or capital_perks_profile(snap)
+    buy_disc = max(0.5, 1.0 - max(0.0, cp["trader_buy_discount"]))
 
     years_rem = max(1.5, 7.0 - snap.year)
     if sctx["rep_left"] <= 2.5 and not sctx["is_sealed"]:
@@ -979,10 +1042,18 @@ def _score_effect_value(
             f"✨ 稳定直接供给本图稀缺物资 {tgt_txt}" if (map_fit.get("is_scarce_or_missing") and tgt_txt) else (f"直接供给 {tgt_txt}" if tgt_txt else "直接物资供给")
         )
 
+    cp = sctx.get("meta_perks") or capital_perks_profile(snap)
     if any(w in text for w in ("rain", "geyser", "engine", "water", "pipe", "雨水", "喷泉", "引擎", "管道")):
-        score += 5.0 if sctx["has_rainpunk"] else 2.0
-        if sctx["has_rainpunk"]:
-            reasons.append("联动雨朋克引擎")
+        if cp["has_meta"] and not cp["rainpunk_enabled"]:
+            score -= 4.5
+            reasons.append("⚠️ 火山城尚未解锁雨朋克发动机，雨泵效果无法发挥")
+        else:
+            score += 5.0 if sctx["has_rainpunk"] else 2.0
+            if sctx["has_rainpunk"]:
+                reasons.append("联动雨朋克引擎")
+    if cp["has_meta"] and not cp["trade_routes_enabled"] and any(w in text for w in ("trade route", "standing", "商路", "贸易路线")):
+        score -= 4.5
+        reasons.append("⚠️ 火山城尚未解锁贸易路线（昏暗广场 Lv.1）")
 
     role = str(det.get("effectRole") or eff.get("effectRole") or "")
     is_global_or_logistics_speed = role == "global_speed" or (
@@ -1507,7 +1578,7 @@ _CONSTRUCTIBLE_TYPES = {
 }
 _CAMP_BUILDING_GOODS: dict[str, set[str]] = {
     "Stonecutter's Camp": {"[Mat Raw] Stone", "[Mat Raw] Clay", "[Crafting] Sea Marrow"},
-    "Harvester Camp": {"[Mat Raw] Plant Fiber", "[Mat Raw] Plant Fibre", "[Mat Raw] Reeds"},
+    "Harvester Camp": {"[Mat Raw] Plant Fiber", "[Mat Raw] Plant Fibre", "[Mat Raw] Reeds", "[Mat Raw] Leather"},
     "Primitive Herbalist's Camp": {"[Food Raw] Herbs", "[Food Raw] Mushrooms", "[Food Raw] Berries"},
     "Herbalist's Camp": {"[Food Raw] Herbs", "[Food Raw] Mushrooms", "[Food Raw] Berries"},
     "Primitive Forager's Camp": {"[Food Raw] Grain", "[Food Raw] Roots", "[Food Raw] Vegetables"},
@@ -1531,6 +1602,7 @@ def evaluate_construction(
     arch = archetype or detect_settlement_archetype(snap, db, lp_base)
     sctx = ctx or build_settlement_context(snap, db, lp_base, archetype=arch)
     mods = sctx["mods"]
+    cp = sctx.get("meta_perks") or capital_perks_profile(snap)
     bprof = sctx["biome_profile"]
     blight_fc = blightrot_storm_forecast(snap)
 
@@ -1542,7 +1614,12 @@ def evaluate_construction(
     if not unlocked_set:
         return None
 
+    dep_grades = sctx.get("deposit_grades") or {}
+    min_grade_by_good: dict[str, int] = dict(dep_grades.get("min_grade_by_good") or {})
+    large_primary_goods: set[str] = set(dep_grades.get("large_primary_goods") or set())
     disc_primary = set(sctx.get("discovered_primary_goods") or sctx.get("discovered_raw_goods") or set())
+    if not min_grade_by_good and disc_primary:
+        min_grade_by_good = {g: 1 for g in disc_primary}
     quest_demands = sctx.get("quest_good_demands") or {}
     rep_left = sctx["rep_left"]
 
@@ -1580,11 +1657,18 @@ def evaluate_construction(
             continue
         if btype == "Farm" and bprof["no_fertile_soil"]:
             continue
+        if btype in ("RainCatcher", "Extractor") and cp["has_meta"] and not cp["rainpunk_enabled"]:
+            continue
         if bname == "Woodcutters Camp":
             if sum(1 for b in snap.buildings if "Woodcutters" in b.model) >= 2 or snap.year > 2:
                 continue
         elif bname in _CAMP_BUILDING_GOODS:
-            if not (_CAMP_BUILDING_GOODS[bname] & disc_primary):
+            camp_grade = building_gathering_grade(bname, db)
+            harvestable = {
+                g for g in _CAMP_BUILDING_GOODS[bname]
+                if min_grade_by_good.get(g, 99) <= camp_grade
+            }
+            if not harvestable:
                 continue
         candidates.append(bname)
 
@@ -1605,13 +1689,21 @@ def evaluate_construction(
             reasons.append(f"🚨 预计风暴 {blight_fc['projected_cysts']} 个囊肿，急需修建防腐站防腐化爆炸")
         elif btype == "TradingPost" and not any(b.category == "trading_post" for b in snap.buildings):
             base_score += 13.0
-            reasons.append("尚未建造贸易站，无法发车商路与召唤/交易商人")
+            reasons.append(
+                "尚未建造贸易站，无法召唤/交易商人"
+                if (cp["has_meta"] and not cp["trade_routes_enabled"])
+                else "尚未建造贸易站，无法发车商路与召唤/交易商人"
+            )
         elif bname == "Crude Workstation" and not has_2star_bmat:
             base_score += 9.5
             reasons.append("前期基础建材（木板/砖/布）加工必建")
         elif bname == "Makeshift Post":
-            base_score += 8.0
-            reasons.append("初期制作补给品与货包开启商路收益")
+            base_score += 7.0 if (cp["has_meta"] and not cp["trade_routes_enabled"]) else 8.0
+            reasons.append(
+                "制作货物包备战指令与商人交易（贸易路线待火山城昏暗广场 Lv.1 解锁）"
+                if (cp["has_meta"] and not cp["trade_routes_enabled"])
+                else "初期制作补给品与货包开启商路收益"
+            )
 
         # LP counterfactual delta (calibrated to exclude artificial -500 emergency slack explosion)
         if btype in ("Workshop", "Farm", "Mine", "RainCatcher", "Camp", "GathererHut", "FishingHut"):
@@ -1651,10 +1743,20 @@ def evaluate_construction(
                 base_score += 4.5 + mpop * 0.7 + (3.0 if rep_left <= 6.0 else 0.0)
                 reasons.append(f"服务建筑满足 {', '.join(db.t(n) for n in prov)}（覆盖 {mpop} 人次）")
 
-        if bname in _CAMP_BUILDING_GOODS and (_CAMP_BUILDING_GOODS[bname] & disc_primary):
-            hit_g = sorted(_CAMP_BUILDING_GOODS[bname] & disc_primary)
-            base_score += 6.0
-            reasons.append(f"📍 空地已发现 {', '.join(db.t(g).split(' ')[0] for g in hit_g[:2])}，可直接采集")
+        if bname in _CAMP_BUILDING_GOODS:
+            camp_grade = building_gathering_grade(bname, db)
+            harvestable = sorted(
+                g for g in _CAMP_BUILDING_GOODS[bname]
+                if min_grade_by_good.get(g, 99) <= camp_grade
+            )
+            if harvestable:
+                hit_large = [g for g in harvestable if g in large_primary_goods]
+                if camp_grade >= 2 and hit_large:
+                    base_score += 8.0
+                    reasons.append(f"📍 空地已发现大型 {', '.join(db.t(g).split(' ')[0] for g in hit_large[:2])} 资源点（需大型营地采集）")
+                else:
+                    base_score += 6.0
+                    reasons.append(f"📍 空地已发现小型 {', '.join(db.t(g).split(' ')[0] for g in harvestable[:2])} 资源点，可直接采集")
 
         # Cost & Material Readiness (P6 scales construction costs)
         cost = binfo.get("cost") or {}
@@ -1852,6 +1954,8 @@ def _evaluate_trader_buys(
     buy_targets: list[tuple[float, float, float, str]] = []  # (roi, target_cost_amber, buy_val, label)
 
     sctx = ctx or build_settlement_context(snap, db, archetype=arch)
+    cp = sctx.get("meta_perks") or capital_perks_profile(snap)
+    buy_disc = max(0.5, 1.0 - max(0.0, cp["trader_buy_discount"]))
     aid = arch["primary"]["id"]
     rep_left = max(0.5, float(snap.reputation_to_win) - snap.reputation)
     food_sec = food_runway_seconds(snap, db)
@@ -1933,7 +2037,7 @@ def _evaluate_trader_buys(
             continue
         gm = db.get_good(gname)
         gcat = str(gm.get("category", ""))
-        buy_px = max(0.2, float(gm.get("tradingBuyValue", 1.0)) / a_scale)
+        buy_px = max(0.2, (float(gm.get("tradingBuyValue", 1.0)) / a_scale) * buy_disc)
         stock = snap.goods.get(gname, 0)
         sp_val = float(shadow.get(gname, 0.0))
 
@@ -2069,8 +2173,10 @@ def evaluate_trade(
 ) -> DecisionRecommendation | None:
     """Difficulty-, Biome-, Archetype-, Reserve-aware Trade & 2-Ply Visiting Trader evaluator."""
     arch = archetype or detect_settlement_archetype(snap, db, lp_base)
+    sctx = ctx or build_settlement_context(snap, db, lp_base, archetype=arch)
+    cp = sctx.get("meta_perks") or capital_perks_profile(snap)
     shadow = lp_base.get("shadow_prices", {})
-    tmult = prestige_modifiers(snap.prestige)["trade_value_mult"]
+    tmult = prestige_modifiers(snap.prestige)["trade_value_mult"] * (1.0 + max(0.0, cp["trader_sell_bonus"]))
     a_scale = amber_unit_scale(db)
     reserves = compute_strategic_reserves(snap, db, lp_base)
     bprof = biome_resource_profile(snap.biome, db)
@@ -2294,6 +2400,8 @@ def evaluate_glades_and_relics(
 ) -> DecisionRecommendation | None:
     h_info = hostility_level_info(snap)
     mods = prestige_modifiers(snap.prestige)
+    cp = capital_perks_profile(snap)
+    relic_spd = 1.0 + max(0.0, cp["relic_speed_bonus"])
     storm_dur = snap.storm_duration if snap.storm_duration > 0 else 120.0 * mods["storm_duration_mult"]
     is_sealed = bool(snap.seal and snap.seal.is_sealed_biome)
     rep_mult = 0.35 if is_sealed else 1.0
@@ -2316,7 +2424,7 @@ def evaluate_glades_and_relics(
             dec_times = [float(d.get("workingTime") or 0.0) for d in (rel.decisions or []) if float(d.get("workingTime") or 0.0) > 0.0]
             work_need = float(rel.work_time_max_workers or 0.0) or (min(dec_times) if dec_times else float(rel.full_work_time or 0.0))
             if work_need <= 0.0:
-                work_need = 90.0 * (1.5 if snap.prestige >= 9 else 1.0)
+                work_need = (90.0 * (1.5 if snap.prestige >= 9 else 1.0)) / relic_spd
 
         t_left = float(rel.next_effect_time_left)
         buffer_sec = (t_left - work_need) if t_left >= 0.0 else None
@@ -2692,50 +2800,166 @@ def evaluate_seal_quest(
     )
 
 
+_EMBARK_BLUEPRINT_META_VALUES: dict[str, float] = {
+    "Small Farm": 7.8,
+    "SmallFarm": 7.8,
+    "Herb Garden": 7.2,
+    "Plantation": 7.4,
+    "Grove": 6.8,
+    "Herbalist's Camp": 6.8,
+    "Forager's Camp": 6.8,
+    "Trapper's Camp": 6.8,
+    "Fishing Hut": 6.5,
+    "NewRandomVillagers 3": 6.8,
+    "NewRandomVillagers 2": 4.8,
+}
+
+
+def _embark_effect_base_value(name: str, bprof: dict[str, Any]) -> float:
+    low = name.lower()
+    if bprof["no_fertile_soil"] and any(f in low for f in ("small farm", "smallfarm", "herb garden", "plantation", "grove", "brineworks", "homestead", "farm")):
+        return 0.5
+    if name in _EMBARK_BLUEPRINT_META_VALUES:
+        return _EMBARK_BLUEPRINT_META_VALUES[name]
+    if "forager" in low or "herbalist" in low or "trapper" in low:
+        return 6.8
+    if "fishing" in low:
+        return 6.5
+    if "small farm" in low or "smallfarm" in low:
+        return 7.8
+    if "plantation" in low:
+        return 7.4
+    if "herb garden" in low:
+        return 7.2
+    if "villager" in low:
+        m = re.search(r"(\d+)", name)
+        return 2.2 * int(m.group(1)) if m else 6.0
+    if "3pm" in low or "per min" in low:
+        return 6.0
+    return 5.5
+
+
 def evaluate_embarkation(
     embark: EmbarkationState | None,
     db: GameDB,
+    fair_play_mode: bool = True,
+    capital: CapitalMetaState | None = None,
 ) -> DecisionRecommendation | None:
     if embark is None:
         return None
 
     bprof = biome_resource_profile(embark.biome, db)
     good_weight_map = {
-        "Amber": 0.14, "Parts": 0.50, "Coal": 0.10, "Oil": 0.10,
-        "Provisions": 0.12, "Planks": 0.14, "Bricks": 0.14, "Fabric": 0.14,
-        "Pipe": 0.18, "Simple Tools": 0.35, "Wood": 0.04, "Stone": 0.04, "Clay": 0.04,
+        "Amber": 0.16, "Parts": 0.50, "Coal": 0.10, "Oil": 0.10,
+        "Provisions": 0.12, "Planks": 0.15, "Bricks": 0.15, "Fabric": 0.15,
+        "Pipe": 0.18, "Pipes": 0.18, "Simple Tools": 0.35, "Wood": 0.04,
+        "Stone": 0.05, "Clay": 0.05, "Roots": 0.07, "Berries": 0.07,
+        "Eggs": 0.07, "Meat": 0.07, "Reeds": 0.05, "Boots": 0.09,
     }
+    revealed_passives = set((capital.perks or {}).get("racesWithRevealEffect") or []) if capital else set()
 
-    # 1. Score caravans (species synergy with biome + weighted starting goods)
+    # 1. Score caravans strictly matching CaravanPickSlot (revealed villagers, bonusEmbarkGoods, bonusEmbarkEffects)
     caravan_scores: list[dict[str, Any]] = []
     for idx, car in enumerate(embark.caravans):
-        races = car.get("races") or []
-        vils = car.get("villagers") or []
-        egoods = car.get("embarkGoods") or []
-        pop = len(vils)
-        sc = pop * 3.0 + len(races) * 1.5
-        for r in races:
+        all_races = [str(r) for r in (car.get("races") or []) if r]
+        vils = [str(v) for v in (car.get("villagers") or []) if v]
+        rev_n = int(car.get("revealedRaces", 0) or 0)
+
+        # Exact in-game race breakdown from villagers (CaravanPickSlot.GetRevealedRaces = villagers.Distinct())
+        revealed_counts: list[tuple[str, int]] = []
+        if vils:
+            counts_map: dict[str, int] = {}
+            for v in vils:
+                counts_map[v] = counts_map.get(v, 0) + 1
+            revealed_counts = list(counts_map.items())
+        elif all_races:
+            shown = rev_n if rev_n > 0 else len(all_races)
+            for r in all_races[:shown]:
+                revealed_counts.append((r, 0))
+
+        revealed_race_set = {r for r, _ in revealed_counts}
+        unknown_slots = max(0, 3 - len(revealed_counts))
+        base_pop = len(vils)
+
+        # Differentiating caravan goods & effects shown on the card (CaravanPickSlot uses bonusEmbarkGoods/bonusEmbarkEffects)
+        bonus_goods = list(car.get("bonusEmbarkGoods") or [])
+        if not bonus_goods and "bonusEmbarkGoods" not in car:
+            bonus_goods = list(car.get("embarkGoods") or [])
+        bonus_effects = list(car.get("bonusEmbarkEffects") or [])
+        if not bonus_effects and "bonusEmbarkEffects" not in car:
+            bonus_effects = list(car.get("embarkEffects") or [])
+
+        extra_pop = 0
+        eff_labels: list[str] = []
+        eff_bonus_score = 0.0
+        for eff in bonus_effects:
+            ename = str(eff)
+            m_vil = re.search(r"NewRandomVillagers\s+(\d+)", ename)
+            if m_vil:
+                cnt = int(m_vil.group(1))
+                extra_pop += cnt
+                eff_labels.append(f"额外随机村民 ×{cnt}")
+                eff_bonus_score += cnt * 2.8
+            else:
+                eff_labels.append(db.t(ename))
+                eff_bonus_score += 3.0
+
+        total_pop = base_pop + extra_pop
+        sc = total_pop * 3.0 + len(revealed_counts) * 1.6 + eff_bonus_score
+
+        score_races = revealed_race_set if fair_play_mode else set(all_races or revealed_race_set)
+        for r in score_races:
             if r in ("Harpy", "Foxes", "Beaver"):
                 sc += 1.5
             if r == "Human" and not bprof["no_fertile_soil"]:
                 sc += 1.0
             if r in ("Lizard", "Foxes") and bprof["no_fertile_soil"]:
                 sc += 1.0
-        for g in egoods:
-            gname = re.sub(r"^\[[^\]]+\]\s*", "", str(g.get("name", "")))
+            if r in revealed_passives:
+                sc += 1.0
+
+        goods_labels: list[str] = []
+        for g in bonus_goods:
+            raw_g = str(g.get("name", ""))
+            gshort = re.sub(r"^\[[^\]]+\]\s*", "", raw_g)
             amt = float(g.get("amount", 0))
-            sc += amt * good_weight_map.get(gname, 0.06)
+            sc += amt * good_weight_map.get(gshort, 0.06)
+            if raw_g:
+                goods_labels.append(f"{db.t(raw_g).split(' (')[0]}×{int(amt)}")
+
+        race_parts = [
+            f"{db.t(r).split(' (')[0]}×{cnt}" if cnt > 0 else db.t(r).split(" (")[0]
+            for r, cnt in revealed_counts
+        ]
+        race_parts.extend(["?"] * unknown_slots)
+        pop_note = f"{base_pop}+{extra_pop}人" if extra_pop > 0 else f"{base_pop}人"
+        car_label = f"商队 #{idx+1}: {' + '.join(race_parts)}（{pop_note}）"
+
+        reasons = [
+            f"初始人口 {pop_note} · 已知物种: {', '.join(db.t(r).split(' (')[0] for r, _ in revealed_counts)}"
+            + (f"（含 {unknown_slots} 未知）" if unknown_slots else "")
+        ]
+        if goods_labels:
+            reasons.append(f"附加物资: {'、'.join(goods_labels)}")
+        if eff_labels:
+            reasons.append(f"附加效果: {'、'.join(eff_labels)}")
+        if not fair_play_mode:
+            hidden = [r for r in all_races if r not in revealed_race_set]
+            if hidden:
+                reasons.append(f"🔓 [透视] 隐藏物种: {', '.join(db.t(r) for r in hidden)}")
+
         caravan_scores.append({
             "id": f"caravan_{idx+1}",
-            "label": f"商队 #{idx+1}: {pop}人 ({', '.join(db.t(r) for r in races)})",
+            "kind": "caravan",
+            "label": car_label,
             "score": round(sc, 2),
-            "reasons": [f"初始人口 {pop}，包含物种: {', '.join(db.t(r) for r in races)}"],
+            "reasons": reasons,
         })
     caravan_scores.sort(key=lambda x: -x["score"])
 
     # 2. Exact 0-1 Knapsack via scipy.optimize.milp for Embarkation Points (biome-aware!)
     knapsack_items: list[dict[str, Any]] = []
-    farm_names = {"Small Farm", "SmallFarm", "Herb Garden", "Plantation", "Grove", "Brineworks", "Homestead"}
+    dead_buildings = {"Path", "Storage (buildable)", "Temporary Hearth (buildable)"}
     item_meta_values = {
         "Wood": 4.2 if bprof["wood_scarce"] else 3.2,
         "Coal": 4.8 if bprof["wood_scarce"] else 3.4,
@@ -2747,29 +2971,21 @@ def evaluate_embarkation(
         "Amber": 4.8,
         "Provisions": 4.4,
         "Parts": 4.2,
-        "Small Farm": 7.5,
-        "SmallFarm": 7.5,
-        "Herb Garden": 7.0,
-        "Plantation": 7.2,
-        "Grove": 6.8,
-        "NewRandomVillagers 3": 6.8,
-        "Storage (buildable)": 2.5,
-        "Temporary Hearth (buildable)": 2.5,
-        "Path": 1.0,
     }
 
     for b in embark.buildings_options:
         nm = str(b.get("name", ""))
+        if not nm or nm in dead_buildings:
+            continue
         cost = int(b.get("cost", 3))
-        if bprof["no_fertile_soil"] and nm in farm_names:
-            val = 0.5  # No fertile soil on Marshlands -> never pick useless farms!
-        else:
-            val = max(2.0, item_meta_values.get(nm, 5.0))
+        val = max(0.5 if bprof["no_fertile_soil"] else 2.0, _embark_effect_base_value(nm, bprof))
         knapsack_items.append({"name": nm, "label": db.t(nm), "cost": cost, "value": val, "kind": "建筑"})
     for e in embark.effects_options:
         nm = str(e.get("name", ""))
+        if not nm:
+            continue
         cost = int(e.get("cost", 2))
-        val = item_meta_values.get(nm, 5.5)
+        val = _embark_effect_base_value(nm, bprof)
         knapsack_items.append({"name": nm, "label": db.t(nm), "cost": cost, "value": val, "kind": "效果"})
     for g in embark.goods_options:
         nm = str(g.get("name", ""))
@@ -2796,13 +3012,235 @@ def evaluate_embarkation(
     pick_str = " + ".join(f"{it['label']}({it['cost']}点)" for it in picked_items)
     total_cost = sum(it["cost"] for it in picked_items)
     best_car = caravan_scores[0]["label"] if caravan_scores else "无可选商队"
+    biome_note = f"（参考上次群落 {db.t(embark.biome).split(' (')[0]}，进地图选格后以实际群落为准）" if embark.biome_is_reference else ""
     return DecisionRecommendation(
         category="embarkation",
         title="出发前商队与背包规划 / Embarkation Knapsack",
         best_option=f"{best_car} | 携带: {pick_str}",
-        action_summary=f"预算 {embark.budget_points} 点最优组合（耗 {total_cost} 点）：{pick_str}",
+        action_summary=f"预算 {embark.budget_points} 点最优组合（耗 {total_cost} 点）：{pick_str}{biome_note}",
         options=caravan_scores + [
-            {"id": it["name"], "label": f"[携带] {it['label']} ({it['cost']}点)", "score": round(it["value"], 2), "reasons": [f"性价比 {it['value']/max(1,it['cost']):.2f}/点"]}
+            {
+                "id": it["name"],
+                "kind": "embark_pick",
+                "label": f"[携带] {it['label']} ({it['cost']}点)",
+                "score": round(it["value"], 2),
+                "reasons": [f"性价比 {it['value']/max(1,it['cost']):.2f}/点"],
+            }
             for it in picked_items
         ],
+    )
+
+
+_CAPITAL_CURRENCY_WEIGHTS: dict[str, float] = {
+    "Food Stockpiles": 1.0,
+    "Machinery": 3.5,
+    "Artifacts": 4.0,
+}
+_CAPITAL_CURRENCY_ZH: dict[str, str] = {
+    "Food Stockpiles": "食物储备",
+    "Machinery": "机械零件",
+    "Artifacts": "古代遗物",
+}
+_CAPITAL_REWARD_VALUES: dict[str, float] = {
+    "Rainpunk": 32.0,
+    "TradeRoutes": 28.0,
+    "ConsumptionControl": 28.0,
+    "EssentialBuilding": 28.0,
+    "CaravanSlot": 26.0,
+    "ReputationRewardsReroll": 24.0,
+    "ReputationRewardPicks": 24.0,
+    "HubTier": 24.0,
+    "PreparationPoints": 24.0,
+    "SeasonRewardsAmount": 22.0,
+    "BonusVillagers": 22.0,
+    "CornerstonesRerolls": 22.0,
+    "TradeRoutesLimitMetaReward": 20.0,
+    "CurrencyMultiplayer": 20.0,
+    "MainStorageHaulers": 19.0,
+    "RevealEffect": 18.0,
+    "EssentialRacialBuilding": 18.0,
+    "MineUpgradesUnlock": 18.0,
+    "HearthServices": 18.0,
+    "TraderMerchAmount": 18.0,
+    "TradersDiscounts": 18.0,
+    "TimedOrders": 17.5,
+    "EmbarkEffect": 17.0,
+    "CaravanGood": 16.5,
+    "EmbarkGoodsAmount": 16.5,
+    "HouseUpgradesUnlock": 16.0,
+    "GoalsUnlock": 14.0,
+    "BlightPostUpgradesUnlock": 13.5,
+    "FactionsActivation": 13.0,
+    "TraderSellPrice": 13.0,
+    "TraderMerchandisePriceReduction": 12.0,
+    "EmbarkGood": 11.0,
+    "GlobalExtraProductionChance": 11.0,
+    "SecondaryStorageHaulers": 11.0,
+    "BonusEmbarkRange": 11.0,
+    "BonusFarmArea": 11.0,
+    "GlobalProductionSpeed": 10.5,
+    "RawDepositsCharges": 10.5,
+    "GlobalCapacity": 10.5,
+    "FuelRate": 10.0,
+    "VillagersSpeed": 10.0,
+    "GlobalBuildingStorage": 10.0,
+    "TraderInterval": 10.0,
+    "NewcommersGoodsRate": 10.0,
+    "ReputationPenaltyRate": 9.5,
+    "GracePeriod": 9.5,
+    "HearthSacraficeTimeRate": 9.0,
+    "TownsVisionRange": 9.0,
+    "CustomGame": 8.0,
+    "DailyChallenge": 8.0,
+    "CapitalVisionRange": 7.0,
+}
+
+
+def _score_capital_upgrade_rewards(rewards: list[dict[str, Any]]) -> tuple[float, list[str]]:
+    total = 0.0
+    labels: list[str] = []
+    seen_multi: dict[str, int] = {}
+    for rw in rewards:
+        rtype = str(rw.get("type", ""))
+        rzh = str(rw.get("zh") or rw.get("displayName") or rw.get("id") or rtype)
+        base_v = _CAPITAL_REWARD_VALUES.get(rtype, 8.0)
+        if rtype == "EssentialBuilding" and "Field Kitchen" in str(rw.get("id", "")):
+            base_v = 29.0
+        if rtype in ("EmbarkGood", "EmbarkEffect"):
+            cnt = seen_multi.get(rtype, 0)
+            seen_multi[rtype] = cnt + 1
+            if cnt > 0:
+                base_v *= 0.35
+        total += base_v
+        if rzh and rzh not in labels:
+            labels.append(rzh)
+    return total, labels
+
+
+def evaluate_capital_upgrades(
+    capital: CapitalMetaState | None,
+    db: GameDB,
+) -> DecisionRecommendation | None:
+    """Recommend next Smoldering City (Citadel) upgrades using level, DLC, currencies, and 1-step lookahead."""
+    if capital is None:
+        return None
+    structs = db.all_capital_structures()
+    upgs_db = db.all_capital_upgrades()
+    if not structs or not upgs_db:
+        return None
+
+    unlocked = set(capital.unlocked_upgrades or [])
+    owned_dlcs = set(capital.owned_dlcs or [0])
+    currencies = dict(capital.currencies or {})
+    options: list[dict[str, Any]] = []
+
+    for sname, sinfo in structs.items():
+        upg_ids = list(sinfo.get("upgrades") or [])
+        accessible_pending: list[dict[str, Any]] = []
+        for uid in upg_ids:
+            u = upgs_db.get(uid)
+            if not u or uid in unlocked:
+                continue
+            dlc = int(u.get("dlc", 0) or 0)
+            if dlc != 0 and (dlc not in owned_dlcs or u.get("hasAccess") is False):
+                continue
+            accessible_pending.append(u)
+
+        if not accessible_pending:
+            continue
+
+        cur_u = accessible_pending[0]
+        next_u = accessible_pending[1] if len(accessible_pending) > 1 else None
+        req_lvl = int(cur_u.get("required_level", 1) or 1)
+        price = {str(k): int(v) for k, v in (cur_u.get("price") or {}).items()}
+        rewards = list(cur_u.get("rewards") or [])
+
+        val_now, rew_labels = _score_capital_upgrade_rewards(rewards)
+        lookahead_val = 0.0
+        lookahead_note = ""
+        if next_u is not None:
+            next_val, next_labels = _score_capital_upgrade_rewards(list(next_u.get("rewards") or []))
+            if next_val >= 28.0:
+                lookahead_val = next_val * 0.35
+                lookahead_note = f"🔓 解锁后紧接开启核心前置: {next_u['id']}（{'、'.join(next_labels[:2])}）"
+
+        cost_w = sum(amt * _CAPITAL_CURRENCY_WEIGHTS.get(c, 1.5) for c, amt in price.items())
+        roi_score = round((val_now + lookahead_val) / (1.0 + cost_w * 0.025), 2)
+
+        missing: dict[str, int] = {}
+        cost_parts: list[str] = []
+        miss_parts: list[str] = []
+        for c, amt in price.items():
+            czh = _CAPITAL_CURRENCY_ZH.get(c, c)
+            have = int(currencies.get(c, 0))
+            cost_parts.append(f"{czh}×{amt}")
+            if have < amt:
+                diff = amt - have
+                missing[c] = diff
+                miss_parts.append(f"{czh}差{diff}")
+
+        reached = capital.level >= req_lvl
+        if reached and not missing:
+            kind = "buy_now"
+            status_bucket = 0
+        elif reached:
+            kind = "save_currency"
+            status_bucket = 1
+        else:
+            kind = "need_level"
+            status_bucket = 2
+
+        szh = str(cur_u.get("structure_zh") or sinfo.get("zh") or sname)
+        lvl_idx = int(cur_u.get("level_index", 1) or 1)
+        reasons = [
+            f"奖励: {' + '.join(rew_labels[:3])}" if rew_labels else "永久属性加成",
+            f"花费: {' + '.join(cost_parts) or '免费'} · 要求等级 Lv.{req_lvl}（当前 Lv.{capital.level}）",
+        ]
+        if lookahead_note:
+            reasons.append(lookahead_note)
+        if missing:
+            reasons.append(f"⏳ 暂缺资源: {'、'.join(miss_parts)}")
+        elif not reached:
+            reasons.append(f"🔒 需升至 Lv.{req_lvl} 后解锁")
+
+        options.append({
+            "id": cur_u["id"],
+            "kind": kind,
+            "structure": sname,
+            "label": f"{szh} Lv.{lvl_idx} ({cur_u['id']})",
+            "score": roi_score,
+            "status_bucket": status_bucket,
+            "missing_cost_w": sum(amt * _CAPITAL_CURRENCY_WEIGHTS.get(c, 1.5) for c, amt in missing.items()),
+            "missing_text": "、".join(miss_parts),
+            "cost_text": "+".join(cost_parts),
+            "reasons": reasons[:4],
+        })
+
+    if not options:
+        return None
+
+    options.sort(key=lambda o: (o["status_bucket"], -o["score"]))
+    best = options[0]
+    save_cand = next((o for o in options if o["kind"] == "save_currency"), None)
+    if best["kind"] == "buy_now":
+        if save_cand and save_cand["score"] >= best["score"] + 4.0 and save_cand["missing_cost_w"] <= 14.0:
+            action = f"可立刻解锁【{best['label']}】；或再攒 {save_cand['missing_text']} 冲刺更高收益【{save_cand['label']}】！"
+        else:
+            action = f"当前资源充足，推荐立刻解锁【{best['label']}】（{best['cost_text']}）"
+    elif best["kind"] == "save_currency":
+        action = f"当前暂无足够货币解锁分支，建议下局攒齐 {best['missing_text']} 优先拿下【{best['label']}】"
+    else:
+        action = f"当前可购分支已升至等级上限，升级到下一级后优先解锁【{best['label']}】"
+
+    for o in options:
+        o.pop("status_bucket", None)
+        o.pop("missing_cost_w", None)
+
+    return DecisionRecommendation(
+        category="capital_upgrades",
+        title="火山城升级推荐 / Smoldering City Upgrades",
+        best_option=best["label"],
+        action_summary=action,
+        options=options,
+        meta={"citadel_level": capital.level, "unlocked_count": len(unlocked), "total_count": len(upgs_db)},
     )

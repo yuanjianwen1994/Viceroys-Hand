@@ -267,8 +267,74 @@ def impatience_forecast(snap: SettlementSnapshot) -> dict[str, Any]:
     }
 
 
+def capital_perks_profile(snap: SettlementSnapshot) -> dict[str, Any]:
+    """Return normalized Smoldering City meta perks (neutral permissive defaults if absent)."""
+    cap = snap.capital
+    if cap is None:
+        return {
+            "has_meta": False,
+            "level": 1,
+            "unlocked_count": 0,
+            "rainpunk_enabled": True,
+            "trade_routes_enabled": True,
+            "consumption_control_enabled": True,
+            "blueprint_reroll_enabled": True,
+            "mine_upgrades_enabled": True,
+            "blight_post_upgrades_enabled": True,
+            "main_haulers_enabled": True,
+            "secondary_haulers_enabled": True,
+            "hearth_services_enabled": True,
+            "traders_discounts_unlocked": False,
+            "timed_orders_enabled": True,
+            "unlocked_hubs": 3,
+            "prod_speed_bonus": 0.0,
+            "double_yield_bonus": 0.0,
+            "fuel_burn_bonus": 0.0,
+            "impatience_bonus": 0.0,
+            "farming_bonus": 0.0,
+            "relic_speed_bonus": 0.0,
+            "sacrifice_time_bonus": 0.0,
+            "trader_sell_bonus": 0.0,
+            "trader_buy_discount": 0.0,
+            "bonus_embark_goods_rate": 0.0,
+            "races_with_reveal_effect": [],
+            "houses_with_upgrades": [],
+        }
+    p = cap.perks or {}
+    return {
+        "has_meta": True,
+        "level": cap.level,
+        "unlocked_count": len(cap.unlocked_upgrades),
+        "rainpunk_enabled": bool(p.get("rainpunkEnabled", False)),
+        "trade_routes_enabled": bool(p.get("tradeRoutesEnabled", False)),
+        "consumption_control_enabled": bool(p.get("consumptionControlEnabled", False)),
+        "blueprint_reroll_enabled": bool(p.get("reputationRewardsRerollEnabled", False)),
+        "mine_upgrades_enabled": bool(p.get("mineUpgradesEnabled", False)),
+        "blight_post_upgrades_enabled": bool(p.get("blightPostUpgradesEnabled", False)),
+        "main_haulers_enabled": bool(p.get("mainStorageHaulersEnabled", False)),
+        "secondary_haulers_enabled": bool(p.get("secondaryStorageHaulersEnabled", False)),
+        "hearth_services_enabled": bool(p.get("hearthServicesEnabled", False)),
+        "traders_discounts_unlocked": bool(p.get("tradersDiscountsUnlocked", False)),
+        "timed_orders_enabled": bool(p.get("timedOrdersEnabled", False)),
+        "unlocked_hubs": max(1, int(p.get("unlockedHubs", 1) or 1)),
+        "prod_speed_bonus": float(p.get("globalProductionSpeedBonusRate", 0.0) or 0.0),
+        "double_yield_bonus": float(p.get("globalExtraProductionChanceBonus", 0.0) or 0.0),
+        "fuel_burn_bonus": float(p.get("fuelConsumptionBonusRate", 0.0) or 0.0),
+        "impatience_bonus": float(p.get("reputationPenaltyBonusRate", 0.0) or 0.0),
+        "farming_bonus": float(p.get("farmingBonusRate", 0.0) or 0.0),
+        "relic_speed_bonus": float(p.get("relicsWorkingSpeedBonusRate", 0.0) or 0.0),
+        "sacrifice_time_bonus": float(p.get("hearthSacraficeTimeBonusRate", 0.0) or 0.0),
+        "trader_sell_bonus": float(p.get("traderSellPriceBonusRates", 0.0) or 0.0),
+        "trader_buy_discount": float(p.get("traderMerchandisePriceBonusRates", 0.0) or 0.0),
+        "bonus_embark_goods_rate": float(p.get("bonusEmbarkGoodsAmount", 0.0) or 0.0),
+        "races_with_reveal_effect": list(p.get("racesWithRevealEffect") or []),
+        "houses_with_upgrades": list(p.get("housesWithUpgrades") or []),
+    }
+
+
 def fuel_runway_seconds(snap: SettlementSnapshot, db: GameDB) -> float:
     mods = prestige_modifiers(snap.prestige)
+    cp = capital_perks_profile(snap)
     total_burn_sec = 0.0
     for gname, amt in snap.goods.items():
         if amt <= 0:
@@ -277,7 +343,7 @@ def fuel_runway_seconds(snap: SettlementSnapshot, db: GameDB) -> float:
         if gm.get("canBeBurned") and snap.allowed_fuels.get(gname, True):
             total_burn_sec += amt * float(gm.get("burningTime", 18.0))
     hearths = max(1, sum(1 for b in snap.buildings if b.category == "hearth"))
-    drain = hearths * mods["fuel_burn_mult"]
+    drain = hearths * mods["fuel_burn_mult"] * max(0.5, 1.0 + cp["fuel_burn_bonus"])
     return (total_burn_sec + snap.hearth_burning_time_left) / max(0.1, drain)
 
 
@@ -490,6 +556,129 @@ def _resolve_deposit_names_to_goods(deposit_names: set[str] | list[str], db: Gam
     """Map discovered deposit/ore/lake model IDs to canonical game good IDs (primary + byproducts)."""
     primary, byproducts, _ = _resolve_deposit_names_detailed(deposit_names, db)
     return primary | byproducts
+
+
+def extract_active_deposits(snap: SettlementSnapshot) -> list[str]:
+    """Return active non-depleted deposit/lake/ore/spring IDs from discovered glades."""
+    avail_glade = next((gl for gl in snap.discovered_glades if gl.model == "Available Field Resources"), None)
+    items: list[str] = []
+    if avail_glade is not None:
+        items.extend(avail_glade.deposits or [])
+        items.extend(avail_glade.lakes or [])
+        for gl in snap.discovered_glades:
+            if gl.model == "Available Field Resources":
+                continue
+            items.extend(gl.ore or [])
+            items.extend(gl.springs or [])
+    else:
+        for gl in snap.discovered_glades:
+            items.extend(gl.deposits or [])
+            items.extend(gl.ore or [])
+            items.extend(gl.lakes or [])
+            items.extend(gl.springs or [])
+    return items
+
+
+def deposit_required_grade(deposit_name: str, db: GameDB) -> int:
+    """Return minimum camp recipe grade required to harvest deposit_name (1=Small, 2=Large/Gigantic)."""
+    if not deposit_name:
+        return 1
+    dep = db.get_deposit(deposit_name)
+    if dep:
+        if dep.get("minGrade") is not None:
+            return max(1, int(dep["minGrade"]))
+        rsize = str(dep.get("resourceSize", ""))
+        if rsize in ("Large", "Gigantic"):
+            return 2
+        if rsize == "Small":
+            return 1
+    low = deposit_name.lower()
+    if any(tok in low for tok in ("- big", "big ", "large", "infinite", "giant", "gigantic", "toxic slug")):
+        return 2
+    if any(tok in low for tok in ("- small", "small ")):
+        return 1
+    if any(tok in low for tok in ("ore", "vein", "coal", "copper", "salt")):
+        return 2
+    return 1
+
+
+def building_gathering_grade(bname: str, db: GameDB) -> int:
+    """Return gathering grade of a camp/gatherer/fishing/mine building (1=Small, 2=Large)."""
+    binfo = db.get_building(bname)
+    recipes = binfo.get("recipes") or []
+    grades = [int(r.get("grade", 1)) for r in recipes if isinstance(r, dict) and r.get("grade") is not None]
+    if grades:
+        return max(grades)
+    low = bname.lower()
+    return 1 if ("primitive" in low or "small" in low) else 2
+
+
+def resolve_deposits_by_grade(
+    deposit_names: list[str] | set[str],
+    db: GameDB,
+) -> dict[str, Any]:
+    """Resolve deposit/lake/ore IDs into grade-aware maps for camp compatibility checks."""
+    min_grade_by_good: dict[str, int] = {}
+    max_grade_by_good: dict[str, int] = {}
+    small_primary: set[str] = set()
+    large_primary: set[str] = set()
+    small_counts: dict[str, int] = {}
+    large_counts: dict[str, int] = {}
+    all_goods = db.all_goods()
+
+    def _aliases(g: str) -> tuple[str, ...]:
+        if g == "[Mat Raw] Plant Fibre":
+            return (g, "[Mat Raw] Plant Fiber")
+        if g == "[Mat Raw] Plant Fiber":
+            return (g, "[Mat Raw] Plant Fibre")
+        if g == "[Crafting] Salt":
+            return (g, "[Mat Raw] Salt")
+        if g == "[Mat Raw] Salt":
+            return (g, "[Crafting] Salt")
+        return (g,)
+
+    for raw in deposit_names:
+        if not raw:
+            continue
+        req_grade = deposit_required_grade(raw, db)
+        dep = db.get_deposit(raw)
+        matched: set[str] = set()
+        if dep and dep.get("primaryGood"):
+            matched.add(str(dep["primaryGood"]))
+        elif raw in all_goods:
+            matched.add(raw)
+        else:
+            low = str(raw).lower()
+            for gid, gm in all_goods.items():
+                clean_en = re.sub(r"^\[[^\]]+\]\s*", "", str(gm.get("en", ""))).lower()
+                if clean_en and len(clean_en) > 3 and re.search(rf"\b{re.escape(clean_en)}\b", low):
+                    matched.add(gid)
+            for kws, gid in _DEPOSIT_KEYWORD_GOOD_MAP:
+                if any(k in low for k in kws):
+                    matched.add(gid)
+
+        for pg in matched:
+            for alias in _aliases(pg):
+                cur_min = min_grade_by_good.get(alias)
+                min_grade_by_good[alias] = req_grade if cur_min is None else min(cur_min, req_grade)
+                cur_max = max_grade_by_good.get(alias)
+                max_grade_by_good[alias] = req_grade if cur_max is None else max(cur_max, req_grade)
+                if req_grade >= 2:
+                    large_primary.add(alias)
+                    large_counts[alias] = large_counts.get(alias, 0) + 1
+                else:
+                    small_primary.add(alias)
+                    small_counts[alias] = small_counts.get(alias, 0) + 1
+
+    return {
+        "min_grade_by_good": min_grade_by_good,
+        "max_grade_by_good": max_grade_by_good,
+        "small_primary_goods": small_primary,
+        "large_primary_goods": large_primary,
+        "large_only_primary_goods": large_primary - small_primary,
+        "small_counts": small_counts,
+        "large_counts": large_counts,
+    }
 
 
 NON_TRADEABLE_GOODS: set[str] = {
@@ -1013,6 +1202,15 @@ def detect_settlement_archetype(
     if pending_orders >= 4:
         scores["orders_tempo"] += 2.0
 
+    cp = capital_perks_profile(snap)
+    if cp["has_meta"]:
+        if not cp["trade_routes_enabled"]:
+            scores["trade_engine"] *= 0.65
+            reasons["trade_engine"].append("火山城尚未解锁贸易路线（昏暗广场 Lv.1）")
+        if not cp["rainpunk_enabled"]:
+            scores["hostility_rainpunk"] *= 0.72
+            reasons["hostility_rainpunk"].append("火山城尚未解锁雨朋克发动机（黑曜石档案 Lv.6）")
+
     ranked = sorted(scores.items(), key=lambda kv: -kv[1])
     prim_id = ranked[0][0]
     sec_id = ranked[1][0]
@@ -1024,9 +1222,10 @@ def detect_settlement_archetype(
 
     t_min, t_max = p_meta["target_pop"]
     pop = snap.total_population
-    if pop < 14:
+    max_hub = cp["unlocked_hubs"]
+    if pop < 14 and max_hub >= 2:
         pop_guide = f"当前 {pop} 人偏少，优先扩张至 14 人触发 2 级火塘，后续瞄准 {t_min}–{t_max} 人"
-    elif pop < 20:
+    elif pop < 20 and max_hub >= 3:
         pop_guide = f"当前 {pop} 人，建议继续吸纳流民至 20+ 人（凑齐 3 级火塘/副火塘 -40 敌意，流派目标 {t_min}–{t_max} 人）"
     elif pop < t_min:
         pop_guide = f"当前 {pop} 人，仍可稳步扩编至本流派理想区间 {t_min}–{t_max} 人"
@@ -1352,13 +1551,11 @@ def build_settlement_context(
     """Assemble unified 8-way settlement context for cross-system evaluators."""
     bprof = biome_resource_profile(snap.biome, db, live_biome_resources=snap.biome_resources)
     mods = prestige_modifiers(snap.prestige)
+    cp = capital_perks_profile(snap)
 
-    available_deposits: set[str] = set()
-    for gl in snap.discovered_glades:
-        available_deposits.update(gl.deposits or [])
-        available_deposits.update(gl.ore or [])
-        available_deposits.update(gl.lakes or [])
-        available_deposits.update(gl.springs or [])
+    active_dep_list = extract_active_deposits(snap)
+    available_deposits = set(active_dep_list)
+    deposit_grades = resolve_deposits_by_grade(active_dep_list, db)
     discovered_primary_goods, discovered_byproduct_goods, discovered_bp_sources = _resolve_deposit_names_detailed(available_deposits, db)
     discovered_raw_goods = discovered_primary_goods | discovered_byproduct_goods
 
@@ -1464,6 +1661,8 @@ def build_settlement_context(
         "biome_byproduct_sources": dict(bprof.get("byproduct_sources") or {}),
         "biome_native_raw_goods": biome_native_raw_goods,
         "available_deposits": available_deposits,
+        "deposit_grades": deposit_grades,
+        "meta_perks": cp,
         "discovered_primary_goods": discovered_primary_goods,
         "discovered_byproduct_goods": discovered_byproduct_goods,
         "discovered_byproduct_sources": {k: sorted(v) for k, v in discovered_bp_sources.items()},

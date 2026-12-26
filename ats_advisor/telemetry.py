@@ -15,6 +15,7 @@ from ats_advisor.models import (
     BlightState,
     BlueprintPickState,
     BuildingInstance,
+    CapitalMetaState,
     CornerstonePickState,
     EmbarkationState,
     GladeInfo,
@@ -338,6 +339,7 @@ def parse_save_dict(
     db: GameDB,
     meta: dict[str, Any] | None = None,
     fair_play_mode: bool = True,
+    world_effects: dict[str, Any] | None = None,
 ) -> SettlementSnapshot:
     cond = s.get("conditions") or {}
     gp = s.get("gameplay") or {}
@@ -619,7 +621,8 @@ def parse_save_dict(
     s_prog = min(1.0, elapsed / max(1.0, cur_dur))
     t_left = max(0.0, cur_dur - elapsed)
 
-    embark = parse_embarkation(meta, db) if meta else None
+    embark = parse_embarkation(meta, db, world_effects=world_effects) if meta else None
+    capital = parse_capital_meta(meta, db=db) if meta else None
 
     return SettlementSnapshot(
         source="save_file",
@@ -673,42 +676,144 @@ def parse_save_dict(
         hub_levels=hub_levels,
         hearth_burning_time_left=burning_left,
         embarkation=embark,
+        capital=capital,
         seal=seal_info,
         under_construction=under_construction,
+        fair_play_mode=fair_play_mode,
     )
 
 
-def parse_embarkation(meta: dict[str, Any], db: GameDB) -> EmbarkationState | None:
-    eb = meta.get("embarkBonuses")
+_DEAD_EMBARK_BUILDINGS = {"Path", "Storage (buildable)", "Temporary Hearth (buildable)"}
+
+
+def parse_capital_meta(
+    primary: dict[str, Any] | None,
+    fallback_meta: dict[str, Any] | None = None,
+    db: GameDB | None = None,
+) -> CapitalMetaState | None:
+    p = primary if isinstance(primary, dict) else {}
+    fb = fallback_meta if isinstance(fallback_meta, dict) else {}
+    if not p and not fb:
+        return None
+
+    lvl_obj = p.get("level") or fb.get("level")
+    econ_obj = p.get("economy") or fb.get("economy")
+    cap_obj = p.get("capitalState") or fb.get("capitalState")
+    perks_obj = p.get("perks") or fb.get("perks")
+    if not any(isinstance(x, dict) for x in (lvl_obj, econ_obj, cap_obj, perks_obj)):
+        return None
+
+    lvl_d = lvl_obj if isinstance(lvl_obj, dict) else {}
+    econ_d = econ_obj if isinstance(econ_obj, dict) else {}
+    cap_d = cap_obj if isinstance(cap_obj, dict) else {}
+    perks_d = perks_obj if isinstance(perks_obj, dict) else {}
+    content_d = (p.get("content") if isinstance(p.get("content"), dict) else None) or (
+        fb.get("content") if isinstance(fb.get("content"), dict) else {}
+    )
+
+    unlocked = [str(x) for x in (cap_d.get("unlockedUpgrades") or [])]
+    races = {str(x) for x in (content_d.get("races") or [])}
+    buildings = {str(x) for x in (content_d.get("buildings") or [])}
+    owned_dlcs: list[int] = [0]
+    has_frog = "Frog" in races or "Frog House" in buildings or any("Frog" in u for u in unlocked)
+    has_bat = "Bat" in races or "Bat House" in buildings or any("Bat" in u for u in unlocked)
+    if db is not None:
+        cap_upgs = db.all_capital_upgrades()
+        if cap_upgs.get("Brass Forge Level 07", {}).get("hasAccess") is True:
+            has_frog = True
+        if cap_upgs.get("Brass Forge Level 10", {}).get("hasAccess") is True:
+            has_bat = True
+    if has_frog:
+        owned_dlcs.append(1)
+    if has_bat:
+        owned_dlcs.append(2)
+
+    currencies = {str(k): int(v) for k, v in (econ_d.get("metaCurrencies") or {}).items()}
+    is_ironman = bool(p.get("isIronman") if "isIronman" in p else fb.get("isIronman", False))
+    return CapitalMetaState(
+        level=max(1, int(lvl_d.get("level", 1) or 1)),
+        exp=int(lvl_d.get("exp", 0) or 0),
+        target_exp=max(1, int(lvl_d.get("targetExp", 100) or 100)),
+        is_ironman=is_ironman,
+        currencies=currencies,
+        unlocked_upgrades=unlocked,
+        owned_dlcs=owned_dlcs,
+        perks=dict(perks_d),
+    )
+
+
+def parse_embarkation(
+    meta: dict[str, Any] | None,
+    db: GameDB,
+    world_effects: dict[str, Any] | None = None,
+    live_dto: dict[str, Any] | None = None,
+) -> EmbarkationState | None:
+    ld = live_dto if isinstance(live_dto, dict) else {}
+    mt = meta if isinstance(meta, dict) else {}
+    eb = ld.get("embarkBonuses") if isinstance(ld.get("embarkBonuses"), dict) else mt.get("embarkBonuses")
     if not isinstance(eb, dict):
         return None
-    gc = meta.get("gameConditions") or {}
-    perks = meta.get("perks") or {}
+    gc = ld.get("gameConditions") or mt.get("gameConditions") or {}
+    perks = ld.get("perks") or mt.get("perks") or {}
+    we = ld.get("worldEffects") or world_effects or {}
+
+    world_bonus = int(ld.get("bonusPreparationPoints") if ld.get("bonusPreparationPoints") is not None else we.get("bonusPreparationPoints", 0))
     raw_pts = eb.get("points") or eb.get("preparationPoints") or gc.get("preparationPoints")
-    if raw_pts is not None:
-        base_pts = int(raw_pts)
+    if ld.get("basePreparationPoints") is not None:
+        total_pts = int(ld["basePreparationPoints"]) + world_bonus
+    elif raw_pts is not None:
+        total_pts = int(raw_pts)
     else:
-        base_pts = 4 + int(perks.get("bonusPreparationPoints", 0))
+        # Verified from EmbarkConfig.preparationPoints == 3
+        total_pts = 3 + int(perks.get("bonusPreparationPoints", 0)) + world_bonus
+
+    raw_caravans = list(eb.get("caravans") or [])
+    if ld.get("caravansAmount") is not None:
+        car_limit = max(1, int(ld["caravansAmount"]))
+    elif perks:
+        # Verified from EmbarkConfig.initialCaravans == 2
+        car_limit = max(1, 2 + int(perks.get("bonusCaravans", 0)))
+    else:
+        car_limit = len(raw_caravans)
+    caravans = raw_caravans[:car_limit] if raw_caravans else []
+
+    raw_buildings = list(eb.get("buildingsOptions") or [])
+    buildings_opts = [
+        b for b in raw_buildings
+        if isinstance(b, dict) and str(b.get("name", "")) not in _DEAD_EMBARK_BUILDINGS
+    ]
+
     return EmbarkationState(
-        caravans=list(eb.get("caravans") or []),
+        caravans=caravans,
         goods_options=list(eb.get("goodsOptions") or []),
-        buildings_options=list(eb.get("buildingsOptions") or []),
+        buildings_options=buildings_opts,
         effects_options=list(eb.get("effectsOptions") or []),
-        budget_points=max(2, base_pts),
+        budget_points=max(2, total_pts),
         difficulty=str(gc.get("difficulty", "0 Normal")),
         biome=str(gc.get("biome", "Royal Woodlands")),
+        world_bonus_points=world_bonus,
+        biome_is_reference=bool(gc.get("biome")) and not bool(ld.get("hoveredBiome")),
     )
 
 
-def parse_live_dto(dto: dict[str, Any], db: GameDB, meta: dict[str, Any] | None = None) -> SettlementSnapshot:
+def parse_live_dto(
+    dto: dict[str, Any],
+    db: GameDB,
+    meta: dict[str, Any] | None = None,
+    fair_play_mode: bool = True,
+    world_effects: dict[str, Any] | None = None,
+) -> SettlementSnapshot:
     mode = dto.get("mode", "world_or_menu")
     if mode != "settlement":
-        embark = parse_embarkation(dto if "embarkBonuses" in dto else (meta or {}), db)
+        embark = parse_embarkation(meta, db, world_effects=world_effects, live_dto=dto)
+        capital = parse_capital_meta(dto, fallback_meta=meta, db=db)
         return SettlementSnapshot(
             source="live_bridge",
             mode=mode,
             timestamp_ms=int(dto.get("timestamp", time.time() * 1000)),
             embarkation=embark,
+            capital=capital,
+            fair_play_mode=fair_play_mode,
         )
 
     cond = dto.get("conditions") or {}
@@ -943,10 +1048,12 @@ def parse_live_dto(dto: dict[str, Any], db: GameDB, meta: dict[str, Any] | None 
         active_relics=active_relics,
         hub_levels=hub_levels,
         hearth_burning_time_left=burning_left,
-        embarkation=parse_embarkation(meta, db) if meta else None,
+        embarkation=parse_embarkation(meta, db, world_effects=world_effects, live_dto=dto) if meta else None,
+        capital=parse_capital_meta(dto.get("meta") if isinstance(dto.get("meta"), dict) else None, fallback_meta=meta, db=db),
         seal=seal_info,
         biome_resources=dict(dto.get("biomeResources") or {}),
         under_construction=under_construction,
+        fair_play_mode=fair_play_mode,
     )
 
 
@@ -955,11 +1062,30 @@ class TelemetryManager:
         self.config = config
         self.db = db
         self._live_db_synced = False
-        self._last_save_sig: tuple[int, int, int, int] | None = None
+        self._last_save_sig: tuple[int, int, int, int, int, int] | None = None
         self._cached_save_snapshot: SettlementSnapshot | None = None
         self._cached_meta: dict[str, Any] | None = None
+        self._last_world_sig: tuple[int, int] | None = None
+        self._cached_world_effects: dict[str, Any] | None = None
         self._last_live_ts: int = 0
         self._last_live_change_wall: float = 0.0
+
+    def _read_world_effects(self) -> dict[str, Any] | None:
+        wpath = self.config.save_dir / "WorldSave.save"
+        if not wpath.exists():
+            return None
+        try:
+            st = wpath.stat()
+            sig = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
+        if self._cached_world_effects is not None and sig == self._last_world_sig:
+            return self._cached_world_effects
+        wdata = _read_json_safe(wpath)
+        eff = dict(wdata.get("effects") or {}) if isinstance(wdata, dict) else {}
+        self._cached_world_effects = eff
+        self._last_world_sig = sig
+        return eff
 
     def _active_recent_save(self, max_age_sec: float = 14400.0) -> SettlementSnapshot | None:
         save_path = self.config.save_dir / "Save.save"
@@ -996,7 +1122,14 @@ class TelemetryManager:
             bridge_outdated = bool(health and bridge_ver != EXPECTED_BRIDGE_VERSION)
 
             meta = _read_json_safe(self.config.save_dir / "MetaSave.save")
-            snap = parse_live_dto(live_state, self.db, meta=meta)
+            world_eff = self._read_world_effects()
+            snap = parse_live_dto(
+                live_state,
+                self.db,
+                meta=meta,
+                fair_play_mode=self.config.fair_play_mode,
+                world_effects=world_eff,
+            )
 
             # Outdated or frozen bridge: fall back to active recent save
             if bridge_frozen or bridge_outdated:
@@ -1022,22 +1155,43 @@ class TelemetryManager:
     def _read_save_snapshot(self) -> SettlementSnapshot | None:
         save_path = self.config.save_dir / "Save.save"
         meta_path = self.config.save_dir / "MetaSave.save"
+        world_path = self.config.save_dir / "WorldSave.save"
         s_stat = save_path.stat() if save_path.exists() else None
         m_stat = meta_path.stat() if meta_path.exists() else None
+        w_stat = world_path.stat() if world_path.exists() else None
         sig = (
             s_stat.st_mtime_ns if s_stat else 0,
             s_stat.st_size if s_stat else 0,
             m_stat.st_mtime_ns if m_stat else 0,
             m_stat.st_size if m_stat else 0,
+            w_stat.st_mtime_ns if w_stat else 0,
+            w_stat.st_size if w_stat else 0,
         )
         if self._cached_save_snapshot is not None and sig == self._last_save_sig:
             return self._cached_save_snapshot
 
         meta = _read_json_safe(meta_path)
         self._cached_meta = meta
+        world_eff = self._read_world_effects()
         s = _read_json_safe(save_path)
         if s is not None:
-            snap = parse_save_dict(s, self.db, meta=meta, fair_play_mode=self.config.fair_play_mode)
+            snap = parse_save_dict(
+                s,
+                self.db,
+                meta=meta,
+                fair_play_mode=self.config.fair_play_mode,
+                world_effects=world_eff,
+            )
+            # If the settlement save is already finished and MetaSave exists, transition to World Map mode
+            if snap.finished and meta is not None:
+                snap = SettlementSnapshot(
+                    source="save_file",
+                    mode="world_or_menu",
+                    timestamp_ms=int(time.time() * 1000),
+                    embarkation=parse_embarkation(meta, self.db, world_effects=world_eff),
+                    capital=parse_capital_meta(meta, db=self.db),
+                    fair_play_mode=self.config.fair_play_mode,
+                )
             self._cached_save_snapshot = snap
             self._last_save_sig = sig
             return snap
@@ -1046,7 +1200,9 @@ class TelemetryManager:
                 source="save_file",
                 mode="world_or_menu",
                 timestamp_ms=int(time.time() * 1000),
-                embarkation=parse_embarkation(meta, self.db),
+                embarkation=parse_embarkation(meta, self.db, world_effects=world_eff),
+                capital=parse_capital_meta(meta, db=self.db),
+                fair_play_mode=self.config.fair_play_mode,
             )
             self._cached_save_snapshot = snap
             self._last_save_sig = sig

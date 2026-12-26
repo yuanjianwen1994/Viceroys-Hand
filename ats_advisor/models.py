@@ -188,14 +188,28 @@ class GladeInfo:
 
 
 @dataclass
+class CapitalMetaState:
+    level: int = 1
+    exp: int = 0
+    target_exp: int = 100
+    is_ironman: bool = False
+    currencies: dict[str, int] = field(default_factory=dict)
+    unlocked_upgrades: list[str] = field(default_factory=list)
+    owned_dlcs: list[int] = field(default_factory=lambda: [0])
+    perks: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
 class EmbarkationState:
     caravans: list[dict[str, Any]] = field(default_factory=list)
     goods_options: list[dict[str, Any]] = field(default_factory=list)
     buildings_options: list[dict[str, Any]] = field(default_factory=list)
     effects_options: list[dict[str, Any]] = field(default_factory=list)
-    budget_points: int = 4
+    budget_points: int = 3
     difficulty: str = "0 Normal"
     biome: str = "Royal Woodlands"
+    world_bonus_points: int = 0
+    biome_is_reference: bool = False
 
 
 @dataclass
@@ -252,9 +266,11 @@ class SettlementSnapshot:
     hub_levels: list[int] = field(default_factory=list)
     hearth_burning_time_left: float = 0.0
     embarkation: EmbarkationState | None = None
+    capital: CapitalMetaState | None = None
     seal: SealInfo | None = None
     biome_resources: dict[str, Any] = field(default_factory=dict)
     under_construction: list[str] = field(default_factory=list)
+    fair_play_mode: bool = True
 
     @property
     def total_population(self) -> int:

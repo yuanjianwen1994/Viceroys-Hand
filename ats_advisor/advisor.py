@@ -6,6 +6,7 @@ from typing import Any
 
 from ats_advisor.evaluators import (
     evaluate_blueprints,
+    evaluate_capital_upgrades,
     evaluate_construction,
     evaluate_cornerstones,
     evaluate_embarkation,
@@ -20,6 +21,7 @@ from ats_advisor.lp_optimizer import solve_settlement_lp
 from ats_advisor.mechanics import (
     blightrot_storm_forecast,
     build_settlement_context,
+    capital_perks_profile,
     detect_settlement_archetype,
     food_runway_seconds,
     fuel_runway_seconds,
@@ -34,6 +36,30 @@ from ats_advisor.storm_solver import effective_resolve_threshold, solve_storm_an
 SEASON_NAMES = {0: "雨季 (Drizzle)", 1: "晴季 (Clearance)", 2: "风暴 (Storm)"}
 
 
+def _build_citadel_summary(snap: SettlementSnapshot) -> dict[str, Any] | None:
+    cp = capital_perks_profile(snap)
+    if not cp["has_meta"]:
+        return None
+    tags: list[str] = []
+    if cp["prod_speed_bonus"] > 0:
+        tags.append(f"产速+{round(cp['prod_speed_bonus'] * 100)}%")
+    if cp["double_yield_bonus"] > 0:
+        tags.append(f"双倍+{round(cp['double_yield_bonus'] * 100)}%")
+    if cp["fuel_burn_bonus"] < 0:
+        tags.append(f"燃料{round(cp['fuel_burn_bonus'] * 100)}%")
+    if cp["impatience_bonus"] < 0:
+        tags.append(f"焦躁{round(cp['impatience_bonus'] * 100)}%")
+    if not cp["rainpunk_enabled"]:
+        tags.append("雨朋克未解锁")
+    if not cp["trade_routes_enabled"]:
+        tags.append("商路未解锁")
+    return {
+        "level": cp["level"],
+        "unlocked_count": cp["unlocked_count"],
+        "active_tags": tags[:5],
+    }
+
+
 class AdvisorEngine:
     def __init__(self, db: GameDB) -> None:
         self.db = db
@@ -41,22 +67,59 @@ class AdvisorEngine:
     def analyze(self, snap: SettlementSnapshot) -> AdvisorReport:
         t0 = time.perf_counter()
         if snap.mode != "settlement":
-            embark_rec = evaluate_embarkation(snap.embarkation, self.db)
-            decs = [embark_rec] if embark_rec else []
+            embark_rec = evaluate_embarkation(
+                snap.embarkation,
+                self.db,
+                fair_play_mode=snap.fair_play_mode,
+                capital=snap.capital,
+            )
+            cap_rec = evaluate_capital_upgrades(snap.capital, self.db)
+            decs = [r for r in (embark_rec, cap_rec) if r is not None]
+            world_alerts: list[AlertItem] = []
+            if embark_rec:
+                world_alerts.append(AlertItem(
+                    severity="STRATEGY",
+                    code="WORLD_EMBARK",
+                    title="出发前商队与携带规划",
+                    detail=f"基于当前可显现商队与 {snap.embarkation.budget_points if snap.embarkation else 3} 点出发预算生成最优组合。",
+                    action=embark_rec.best_option,
+                ))
+            if cap_rec:
+                world_alerts.append(AlertItem(
+                    severity="DECISION" if any(o.get("kind") == "buy_now" for o in cap_rec.options) else "STRATEGY",
+                    code="WORLD_CAPITAL",
+                    title="火山城（Smoldering City）升级建议",
+                    detail=cap_rec.action_summary,
+                    action=f"优先目标: {cap_rec.best_option}",
+                ))
+            if not world_alerts:
+                world_alerts.append(AlertItem(
+                    severity="STRATEGY",
+                    code="WORLD_MODE",
+                    title="当前位于世界地图/准备界面",
+                    detail="等待进入定居点或读取出发配置。",
+                    action="开始定居点后将自动切换为实时局内优化模式。",
+                ))
+
+            cap = snap.capital
+            total_upgs = len(self.db.all_capital_upgrades())
+            world_summary: dict[str, Any] = {
+                "status": "世界地图 / 火山城（等待进入定居点）",
+                "biome": self.db.t(snap.embarkation.biome) if snap.embarkation else "",
+                "biome_id": snap.embarkation.biome if snap.embarkation else "Royal Woodlands",
+                "embark_budget_points": snap.embarkation.budget_points if snap.embarkation else 0,
+                "caravan_count": len(snap.embarkation.caravans) if snap.embarkation else 0,
+                "citadel_level": cap.level if cap else None,
+                "meta_currencies": dict(cap.currencies) if cap else {},
+                "unlocked_upgrades_count": len(cap.unlocked_upgrades) if cap else 0,
+                "total_upgrades_count": total_upgs,
+            }
             return AdvisorReport(
                 source=snap.source,
                 mode=snap.mode,
                 timestamp_ms=snap.timestamp_ms,
-                summary={"status": "世界地图 / 主菜单（等待进入定居点）"},
-                alerts=[
-                    AlertItem(
-                        severity="STRATEGY",
-                        code="WORLD_MODE",
-                        title="当前位于世界地图/准备界面",
-                        detail="检测到 MetaSave 出发配置，已为您计算商队与出发点最优背包组合。",
-                        action=embark_rec.action_summary if embark_rec else "开始定居点后将自动切换为实时局内优化模式。",
-                    )
-                ],
+                summary=world_summary,
+                alerts=world_alerts,
                 decisions=decs,
                 diagnostics={"elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 2)},
             )
@@ -412,6 +475,7 @@ class AdvisorEngine:
             ),
             "has_won": snap.has_won,
             "has_lost": snap.has_lost,
+            "citadel": _build_citadel_summary(snap),
         }
 
         return AdvisorReport(

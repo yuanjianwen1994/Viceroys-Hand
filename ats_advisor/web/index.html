@@ -961,6 +961,12 @@ function decisionOptionIcon(category, opt) {
   if (category === 'cornerstone') return opt?.is_decline ? ['good', '[Valuable] Amber'] : ['effect', id];
   if (category === 'orders') return ['order', id];
   if (category === 'newcomers') return ['ui', 'caravan'];
+  if (category === 'embarkation') {
+    if (opt?.kind === 'caravan') return ['ui', 'caravan'];
+    if (id.startsWith('[') || id === 'Amber') return ['good', id];
+    return ['effect', id];
+  }
+  if (category === 'capital_upgrades') return ['ui', 'crown'];
   if (category === 'glades') {
     if (id.startsWith('relic:')) return ['ui', 'hostility'];
     return ['ui', 'compass'];
@@ -1004,6 +1010,16 @@ function decisionBadgeHtml(category, opt) {
     return opt?.ready
       ? '<span class="trade-pill buy">建材齐全·立刻修建</span>'
       : '<span class="trade-pill sell">待补建材</span>';
+  }
+  if (category === 'embarkation') {
+    return opt?.kind === 'caravan'
+      ? '<span class="trade-pill combo">可选商队</span>'
+      : '<span class="trade-pill buy">出发携带</span>';
+  }
+  if (category === 'capital_upgrades') {
+    if (opt?.kind === 'buy_now') return '<span class="trade-pill buy">✅ 可立刻解锁</span>';
+    if (opt?.kind === 'save_currency') return '<span class="trade-pill sell">⏳ 攒资源优先</span>';
+    return '<span class="trade-pill hold">🔒 等级未达</span>';
   }
   return '';
 }
@@ -1082,7 +1098,18 @@ function render(payload) {
   document.getElementById('solveMs').textContent = rep.diagnostics?.elapsed_ms ? `求解 ${rep.diagnostics.elapsed_ms} ms` : '';
 
   if (rep.mode !== 'settlement') {
-    document.getElementById('kpiStrip').innerHTML = `<div class="kpi"><div class="label">当前状态</div><div class="val">${esc(sum.status || rep.mode)}</div><div class="sub">开启定居点后自动加载 6 项战局仪表盘</div></div>`;
+    const cur = sum.meta_currencies || {};
+    const cFood = cur['Food Stockpiles'] ?? 0;
+    const cMach = cur['Machinery'] ?? 0;
+    const cArt = cur['Artifacts'] ?? 0;
+    const citLv = sum.citadel_level != null ? `Lv.${sum.citadel_level}` : '—';
+    const upgCnt = sum.total_upgrades_count ? `${sum.unlocked_upgrades_count || 0}/${sum.total_upgrades_count}` : '—';
+    document.getElementById('kpiStrip').innerHTML = `
+      <div class="kpi"><div class="label">当前状态</div><div class="val" style="font-size:16px;">${esc(sum.status || rep.mode)}</div><div class="sub">开启定居点后自动加载 6 项战局仪表盘</div></div>
+      <div class="kpi"><div class="label">火山城等级 / 升级进度</div><div class="val" style="color:var(--gold)">${citLv} · ${upgCnt}</div><div class="sub">总督等级与火山城已解锁科技数</div></div>
+      <div class="kpi"><div class="label">火山城货币库存</div><div class="val" style="font-size:16px;">🍞 ${cFood} · ⚙️ ${cMach} · 🏺 ${cArt}</div><div class="sub">食物储备 / 机械零件 / 古代遗物</div></div>
+      <div class="kpi"><div class="label">出发商队与携带预算</div><div class="val" style="color:var(--blue)">${sum.embark_budget_points || 0} 点 · ${sum.caravan_count || 0} 支商队</div><div class="sub">在下方决策中心查看最优商队、携带包与火山城升级</div></div>
+    `;
     document.getElementById('speciesTableWrap').innerHTML = '<div class="muted">当前未处于定居点局内。</div>';
     document.getElementById('microBox').innerHTML = '';
     document.getElementById('stormSafetyBadge').className = 'tag';
@@ -1238,6 +1265,7 @@ function renderAlerts(rep) {
         <span class="tag">🧰 开箱/事件 ~${esc(chans.events_and_caches ?? rm.potential_cache_rep_from_tools ?? 0)}</span>
         <span class="tag">🔥 满意度 +${esc(chans.resolve_rpm ?? rm.current_total_rpm ?? 0)}/分</span>
         <span class="tag gold">💎 琥珀 ${esc(chans.amber ?? rep.summary?.amber ?? 0)}</span>
+        ${rep.summary?.citadel ? `<span class="tag">🏰 火山城 Lv.${esc(rep.summary.citadel.level)} (${esc((rep.summary.citadel.active_tags || []).join(' · ') || '已同步')})</span>` : ''}
       </div>
       <div class="muted" style="margin-top:8px;">${esc(rm.summary || '')}</div>
     </div>

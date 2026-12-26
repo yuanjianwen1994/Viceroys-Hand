@@ -12,7 +12,10 @@ from ats_advisor.mechanics import (
     _resolve_deposit_names_to_goods,
     amber_unit_scale,
     biome_resource_profile,
+    capital_perks_profile,
+    extract_active_deposits,
     prestige_modifiers,
+    resolve_deposits_by_grade,
 )
 from ats_advisor.models import BuildingInstance, SettlementSnapshot
 
@@ -45,40 +48,38 @@ DEPOSIT_TO_GOODS: list[tuple[str, list[str]]] = [
 ]
 
 
-def available_deposit_goods(snap: SettlementSnapshot, db: GameDB) -> set[str]:
-    avail: set[str] = {"[Mat Raw] Wood"}
+def available_deposit_min_grades(snap: SettlementSnapshot, db: GameDB) -> dict[str, int]:
+    """Return minimum camp grade (1 or 2) required for each currently harvestable deposit good."""
+    min_grades: dict[str, int] = {"[Mat Raw] Wood": 1}
     bprof = biome_resource_profile(snap.biome, db, live_biome_resources=snap.biome_resources)
-    avail.update(bprof.get("renewable_tree_goods") or set())
-    raw_items: list[str] = []
-    for gl in snap.discovered_glades:
-        for item in gl.deposits + gl.ore + gl.lakes + gl.springs:
-            raw_items.append(item)
-            low = item.lower()
-            for kw, goods in DEPOSIT_TO_GOODS:
-                if kw in low:
-                    avail.update(goods)
-    avail.update(_resolve_deposit_names_to_goods(raw_items, db))
-    # Also assume fertile soil exists if a farm is built (and biome allows soil)
-    if not bprof["no_fertile_soil"] and any(b.category == "farm" for b in snap.buildings):
-        avail.update([
-            "[Food Raw] Grain", "[Food Raw] Vegetables", "[Food Raw] Herbs",
-            "[Food Raw] Roots", "[Food Raw] Berries",
-            "[Mat Raw] Plant Fiber", "[Mat Raw] Plant Fibre",
-        ])
-    # Any built Mine implies its active ore/coal/salt vein is accessible
+    for tg in bprof.get("renewable_tree_goods") or set():
+        min_grades[tg] = 1
+
+    raw_items = extract_active_deposits(snap)
+    dep_info = resolve_deposits_by_grade(raw_items, db)
+    for g, req in dep_info["min_grade_by_good"].items():
+        min_grades[g] = req if g not in min_grades else min(min_grades[g], req)
+    for bp in _resolve_deposit_names_to_goods(raw_items, db):
+        if bp not in min_grades:
+            min_grades[bp] = dep_info["min_grade_by_good"].get(bp, 1)
+
     for b in snap.buildings:
         if b.category == "mine":
             recs = b.active_recipes or ["Coal", "Copper Ore"]
             for rn in recs:
                 low = rn.lower()
                 if "coal" in low:
-                    avail.add("[Crafting] Coal")
+                    min_grades["[Crafting] Coal"] = min(min_grades.get("[Crafting] Coal", 2), 2)
                 if "copper" in low:
-                    avail.add("[Metal] Copper Ore")
+                    min_grades["[Metal] Copper Ore"] = min(min_grades.get("[Metal] Copper Ore", 2), 2)
                 if "salt" in low:
-                    avail.add("[Crafting] Salt")
-                    avail.add("[Mat Raw] Salt")
-    return avail
+                    min_grades["[Crafting] Salt"] = min(min_grades.get("[Crafting] Salt", 2), 2)
+                    min_grades["[Mat Raw] Salt"] = min(min_grades.get("[Mat Raw] Salt", 2), 2)
+    return min_grades
+
+
+def available_deposit_goods(snap: SettlementSnapshot, db: GameDB) -> set[str]:
+    return set(available_deposit_min_grades(snap, db).keys())
 
 
 def _species_comfort_bonus(snap: SettlementSnapshot, bname: str, out_good: str, db: GameDB) -> float:
@@ -137,6 +138,7 @@ def solve_settlement_lp(
     and economic shadow prices. Always feasible via emergency slack variables.
     """
     mods = prestige_modifiers(snap.prestige)
+    cp = capital_perks_profile(snap)
     bprof = biome_resource_profile(snap.biome, db, live_biome_resources=snap.biome_resources)
     total_pop = snap.total_population
     hearths = [b for b in snap.buildings if b.category == "hearth"]
@@ -171,7 +173,7 @@ def solve_settlement_lp(
         ))
 
     has_water_producer = any(b.category in ("rain_catcher", "extractor") for b, _ in all_buildings)
-    if candidate_buildings and not has_water_producer:
+    if candidate_buildings and not has_water_producer and (not cp["has_meta"] or cp["rainpunk_enabled"] or "Rain Catcher" in snap.unlocked_buildings):
         rc_info = db.get_building("Rain Catcher")
         if rc_info:
             all_buildings.append((
@@ -179,7 +181,8 @@ def solve_settlement_lp(
                 False,
             ))
 
-    avail_deposits = available_deposit_goods(snap, db)
+    avail_deposit_grades = available_deposit_min_grades(snap, db)
+    dep_grade_summary = resolve_deposits_by_grade(extract_active_deposits(snap), db)
     built_institutions = {b.model for b, _ in all_buildings if b.category == "institution"}
     provided_service_needs: set[str] = set()
     for inst in built_institutions:
@@ -261,24 +264,28 @@ def solve_settlement_lp(
                 else:
                     eff_factor = 1.0 if has_built_farm else 0.70
             elif b.category in ("camp", "gatherer", "fishing", "mine"):
-                # Woodcutters always have trees; others check deposits
-                if out_good not in avail_deposits:
+                # Woodcutters always have trees; others check both deposit presence AND camp grade >= node minGrade
+                req_grade = avail_deposit_grades.get(out_good)
+                if req_grade is None:
                     if is_cand or b.assigned_workers == 0:
                         continue
                     eff_factor = 0.05  # minimal fallback if already staffed without discovered node
+                elif grade < req_grade:
+                    # Grade-1 Primitive camps literally cannot harvest Grade-2 Large-only nodes in-game
+                    continue
                 else:
                     eff_factor = 1.0
             else:
                 eff_factor = 1.0
 
-            # Rainpunk speed bonus if unlocked & engines active
+            # Rainpunk speed bonus, Smoldering City prod/farming/double-yield perks, and species comfort
             rp_speed = 1.0 + (0.25 if any(lv > 0 for lv in b.engines) else 0.0)
-            dbl = _species_comfort_bonus(snap, b.model, out_good, db)
+            dbl = _species_comfort_bonus(snap, b.model, out_good, db) + cp["double_yield_bonus"]
             if b.category == "farm":
                 # 1 farmer tends ~6.5 tiles harvested once per year (not every 60s!)
-                out_rate = (amt * 6.5 / year_sec) * (1.0 + dbl) * eff_factor
+                out_rate = (amt * 6.5 / year_sec) * (1.0 + cp["farming_bonus"]) * (1.0 + dbl) * eff_factor
             else:
-                out_rate = (amt / ptime) * rp_speed * (1.0 + dbl) * eff_factor
+                out_rate = (amt / ptime) * (rp_speed + cp["prod_speed_bonus"]) * (1.0 + dbl) * eff_factor
 
             slots = rec.get("ingredients") or []
             # Expand ingredient slot choices (cartesian capped or primary combinations)
@@ -305,6 +312,8 @@ def solve_settlement_lp(
                     star_bonus = -0.06 * (best_g - grade)
                 else:
                     star_bonus = 0.04 * grade + (0.0 if is_cand else 0.02)
+                if b.category in ("gatherer", "fishing") and grade >= 2 and out_good in dep_grade_summary["large_primary_goods"]:
+                    star_bonus += 0.08
                 c_idx = len(cols)
                 cols.append({
                     "kind": "work",
@@ -407,12 +416,13 @@ def solve_settlement_lp(
         sval = float(gm.get("tradingSellValue", 0.0)) / a_scale
         if sval > 0.0 and gname != "[Valuable] Amber":
             boost = order_good_boost.get(gname, 0.0)
+            sell_perk_mult = 1.0 + max(0.0, cp["trader_sell_bonus"])
             if gname in trade_pack_goods:
-                sell_obj = sval * 1.35 + boost
+                sell_obj = sval * 1.35 * sell_perk_mult + boost
             elif snap.prestige >= 10:
-                sell_obj = sval * tmult * 0.75 + boost
+                sell_obj = sval * tmult * 0.75 * sell_perk_mult + boost
             else:
-                sell_obj = sval * tmult * 1.2 + boost
+                sell_obj = sval * tmult * 1.2 * sell_perk_mult + boost
             sell_vars.append(len(cols))
             cols.append({
                 "kind": "sell",
@@ -536,7 +546,7 @@ def solve_settlement_lp(
     row_names.append("survival:food")
 
     # 5. Hearth fuel survival: -(sum fuel*burn_time + slack_fuel) <= -fuel_demand
-    fuel_demand = num_hearths * mods["fuel_burn_mult"]
+    fuel_demand = num_hearths * mods["fuel_burn_mult"] * max(0.5, 1.0 + cp["fuel_burn_bonus"])
     r_fuel = np.zeros(n_vars, dtype=float)
     for idx in fuel_vars:
         r_fuel[idx] = -cols[idx]["burn_time"]

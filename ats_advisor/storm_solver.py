@@ -6,6 +6,7 @@ from typing import Any
 from ats_advisor.game_db import GameDB
 from ats_advisor.mechanics import (
     active_relic_working_debuffs,
+    capital_perks_profile,
     food_runway_seconds,
     fuel_runway_seconds,
     hostility_level_info,
@@ -140,10 +141,11 @@ def solve_storm_and_micro(
 
     # 2. If Storm still has leaving_species even after max pullback + favoring, compute cheapest Hearth Sacrifice
     # ONLY Wood (-50) and Coal (-80) reduce Hostility in AtS (Oil boosts prod speed, Sea Marrow boosts event speed; Algae only with biome perk)
+    cp = capital_perks_profile(snap)
     sacrifice_plan: dict[str, Any] | None = None
     if best_storm_plan and best_storm_plan["leaving_species"]:
         mods = prestige_modifiers(snap.prestige)
-        sac_mult = mods["sacrifice_burn_mult"]
+        sac_mult = mods["sacrifice_burn_mult"] / max(0.5, 1.0 + max(0.0, cp["sacrifice_time_bonus"]))
         active_cs_low = " ".join(snap.cornerstone_pick.active_cornerstones or []).lower()
         sac_candidates: list[tuple[str, int, float]] = [
             ("[Crafting] Coal", 80, 15.0 * sac_mult),
@@ -313,9 +315,10 @@ def solve_storm_and_micro(
                         "reason": f"{db.t(rname)} 暂无量产且满意度 {sp.target_resolve:.0f} 距阈值 {thr:.0f} 较远，可暂锁稀缺 {db.t(ref_good)} 留待冲刺。",
                     })
             if stock >= max(6, sp.population):
-                if not currently_allowed:
+                if not currently_allowed and cp["consumption_control_enabled"]:
                     potential_gain += bonus
-                unlockable_items.append({"need": nid, "good": ref_good, "bonus": bonus, "stock": stock, "allowed": currently_allowed})
+                if currently_allowed or cp["consumption_control_enabled"]:
+                    unlockable_items.append({"need": nid, "good": ref_good, "bonus": bonus, "stock": stock, "allowed": currently_allowed})
 
         fav_bonus = 5.0 if rm.get("canBeFavored", True) else 0.0
         push_resolve = sp.target_resolve + potential_gain + (fav_bonus if snap.favorite_race != rname else 0.0)
@@ -364,9 +367,9 @@ def solve_storm_and_micro(
         "storm_plan": best_storm_plan,
         "sacrifice_plan": sacrifice_plan,
         "drizzle_favor_plan": best_rep_plan,
-        "consumption_advice": consumption_advice[:10],
+        "consumption_advice": (consumption_advice[:10] if cp["consumption_control_enabled"] else []),
         "resolve_push_opportunities": sorted(push_candidates, key=lambda x: -x["push_rpm"]),
-        "rainpunk_advice": rainpunk_advice[:4],
+        "rainpunk_advice": (rainpunk_advice[:4] if cp["rainpunk_enabled"] else []),
         "firekeeper_advice": firekeeper_advice,
         "active_event_debuffs": active_debuffs,
         "rep_remaining": round(rep_needed, 2),

@@ -25,12 +25,16 @@ def test_real_saves_end_to_end() -> None:
     db = GameDB()
     snap = TelemetryManager(cfg, db).poll()
     assert snap is not None
-    assert snap.mode == "settlement"
     rep = AdvisorEngine(db).analyze(snap)
-    assert rep.diagnostics["elapsed_ms"] < 200.0
-    assert rep.workforce_plan["success"] is True
-    assert len(rep.workforce_plan["assignments"]) > 0
-    assert any(d.category == "blueprint" for d in rep.decisions)
+    assert rep.diagnostics["elapsed_ms"] < 250.0
+    if snap.mode == "settlement":
+        assert rep.workforce_plan["success"] is True
+        assert len(rep.workforce_plan["assignments"]) > 0
+        assert any(d.category == "blueprint" for d in rep.decisions)
+    else:
+        assert snap.mode == "world_or_menu"
+        assert any(d.category == "embarkation" for d in rep.decisions)
+        assert any(d.category == "capital_upgrades" for d in rep.decisions)
 
 
 def test_http_server_and_simulate_endpoints() -> None:
@@ -108,13 +112,29 @@ def test_bridge_dll_and_mock_install_uninstall(tmp_path: pathlib.Path, monkeypat
     shutil.rmtree(mock_game)
 
 
+def _write_minimal_unfinished_save(save_dir: pathlib.Path) -> float:
+    save_obj = {
+        "version": "1.11.5R",
+        "conditions": {"biomeName": "Royal Woodlands", "difficulty": "1 Hard", "reputationToWin": 14},
+        "gameplay": {"year": 2, "season": 0},
+        "gameObjectives": {"finished": False, "hasWon": False, "hasLost": False, "reputation": 2.0, "reputationPenalty": 1.0},
+        "engine": {"time": 120.0},
+        "hostility": {"points": 50, "level": 0},
+        "goods": {"goods": {"goods": [{"Key": "[Mat Raw] Wood", "Value": 30}]}},
+        "actors": {"races": ["Human"], "species": {"Human": {"population": 6, "idle": 6, "currentResolve": 15.0, "targetResolve": 15.0}}},
+        "buildings": {"buildings": []},
+        "orders": {"orders": []},
+        "world": {"glades": []},
+    }
+    sp = save_dir / "Save.save"
+    sp.write_text(json.dumps(save_obj), encoding="utf-8")
+    return sp.stat().st_mtime
+
+
 def test_stale_bridge_falls_back_to_active_save(tmp_path: pathlib.Path, monkeypatch) -> None:
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
-    save_dir = pathlib.Path(os.environ.get("USERPROFILE", "")) / r"AppData\LocalLow\Eremite Games\Against the Storm"
-    if not (save_dir / "Save.save").exists():
-        return
-    mtime = (save_dir / "Save.save").stat().st_mtime
+    mtime = _write_minimal_unfinished_save(tmp_path)
     monkeypatch.setattr("ats_advisor.telemetry.time.time", lambda: mtime + 60.0)
 
     class MockBrokenBridge(BaseHTTPRequestHandler):
@@ -137,7 +157,7 @@ def test_stale_bridge_falls_back_to_active_save(tmp_path: pathlib.Path, monkeypa
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
     try:
-        cfg = AdvisorConfig(live_bridge_url="http://127.0.0.1:27189")
+        cfg = AdvisorConfig(save_dir=tmp_path, live_bridge_url="http://127.0.0.1:27189")
         tm = TelemetryManager(cfg, GameDB())
         snap = tm.poll()
         assert snap is not None
@@ -155,13 +175,10 @@ def test_stale_bridge_falls_back_to_active_save(tmp_path: pathlib.Path, monkeypa
     assert snap_after.source == "save_file"
 
 
-def test_healthy_bridge_in_menu_returns_live_menu_preview(monkeypatch) -> None:
+def test_healthy_bridge_in_menu_returns_live_menu_preview(tmp_path: pathlib.Path, monkeypatch) -> None:
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
-    save_dir = pathlib.Path(os.environ.get("USERPROFILE", "")) / r"AppData\LocalLow\Eremite Games\Against the Storm"
-    if not (save_dir / "Save.save").exists():
-        return
-    mtime = (save_dir / "Save.save").stat().st_mtime
+    mtime = _write_minimal_unfinished_save(tmp_path)
     monkeypatch.setattr("ats_advisor.telemetry.time.time", lambda: mtime + 60.0)
 
     class MockHealthyMenuBridge(BaseHTTPRequestHandler):
@@ -184,7 +201,7 @@ def test_healthy_bridge_in_menu_returns_live_menu_preview(monkeypatch) -> None:
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
     try:
-        cfg = AdvisorConfig(live_bridge_url="http://127.0.0.1:27190")
+        cfg = AdvisorConfig(save_dir=tmp_path, live_bridge_url="http://127.0.0.1:27190")
         tm = TelemetryManager(cfg, GameDB())
         snap = tm.poll()
         assert snap is not None

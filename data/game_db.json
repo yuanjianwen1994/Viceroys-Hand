@@ -1448,6 +1448,13 @@
           "grade": 2,
           "productionTime": 16.0,
           "ingredients": []
+        },
+        {
+          "producedGood": "[Mat Raw] Leather",
+          "amount": 1,
+          "grade": 2,
+          "productionTime": 16.0,
+          "ingredients": []
         }
       ],
       "id": "Harvester Camp",
@@ -7874,6 +7881,13 @@
           "grade": 3,
           "productionTime": 16.0,
           "ingredients": []
+        },
+        {
+          "producedGood": "[Mat Raw] Leather",
+          "amount": 1,
+          "grade": 3,
+          "productionTime": 16.0,
+          "ingredients": []
         }
       ],
       "id": "Flawless Harvester Camp",
@@ -7899,6 +7913,13 @@
         },
         {
           "producedGood": "[Mat Raw] Reeds",
+          "amount": 1,
+          "grade": 2,
+          "productionTime": 16.0,
+          "ingredients": []
+        },
+        {
+          "producedGood": "[Mat Raw] Leather",
           "amount": 1,
           "grade": 2,
           "productionTime": 16.0,
@@ -7932,6 +7953,13 @@
           "grade": 3,
           "productionTime": 16.0,
           "ingredients": []
+        },
+        {
+          "producedGood": "[Mat Raw] Leather",
+          "amount": 1,
+          "grade": 3,
+          "productionTime": 16.0,
+          "ingredients": []
         }
       ],
       "id": "Hallowed Harvester Camp",
@@ -7957,6 +7985,13 @@
         },
         {
           "producedGood": "[Mat Raw] Reeds",
+          "amount": 1,
+          "grade": 2,
+          "productionTime": 16.0,
+          "ingredients": []
+        },
+        {
+          "producedGood": "[Mat Raw] Leather",
           "amount": 1,
           "grade": 2,
           "productionTime": 16.0,
@@ -7990,6 +8025,13 @@
           "grade": 2,
           "productionTime": 16.0,
           "ingredients": []
+        },
+        {
+          "producedGood": "[Mat Raw] Leather",
+          "amount": 1,
+          "grade": 2,
+          "productionTime": 16.0,
+          "ingredients": []
         }
       ],
       "id": "Purged Harvester Camp",
@@ -8015,6 +8057,13 @@
         },
         {
           "producedGood": "[Mat Raw] Reeds",
+          "amount": 1,
+          "grade": 3,
+          "productionTime": 16.0,
+          "ingredients": []
+        },
+        {
+          "producedGood": "[Mat Raw] Leather",
           "amount": 1,
           "grade": 3,
           "productionTime": 16.0,
@@ -44425,8 +44474,8 @@
         "p5_fast_leaving": false,
         "p6_wet_soil_cost": false,
         "p7_food_tax": false,
-        "p8_fuel_tax": false,
-        "p9_slow_events": false,
+        "p8_service_tax": false,
+        "p9_slow_traders": false,
         "p10_half_trade": false,
         "p11_blight_plus": false,
         "p12_fewer_blueprints": false,
@@ -44435,7 +44484,7 @@
         "p15_higher_decadence": false,
         "p16_fewer_start_bp": false,
         "p17_hunger_double": false,
-        "p18_longer_events": false,
+        "p18_faster_sacrifice": false,
         "p19_glade_amber_tax": false,
         "p20_extra_impatience_death": false
       }
@@ -44459,8 +44508,8 @@
         "p5_fast_leaving": false,
         "p6_wet_soil_cost": false,
         "p7_food_tax": false,
-        "p8_fuel_tax": false,
-        "p9_slow_events": false,
+        "p8_service_tax": false,
+        "p9_slow_traders": false,
         "p10_half_trade": false,
         "p11_blight_plus": false,
         "p12_fewer_blueprints": false,
@@ -44469,7 +44518,7 @@
         "p15_higher_decadence": false,
         "p16_fewer_start_bp": false,
         "p17_hunger_double": false,
-        "p18_longer_events": false,
+        "p18_faster_sacrifice": false,
         "p19_glade_amber_tax": false,
         "p20_extra_impatience_death": false
       }
@@ -44493,8 +44542,8 @@
         "p5_fast_leaving": false,
         "p6_wet_soil_cost": false,
         "p7_food_tax": false,
-        "p8_fuel_tax": false,
-        "p9_slow_events": false,
+        "p8_service_tax": false,
+        "p9_slow_traders": false,
         "p10_half_trade": false,
         "p11_blight_plus": false,
         "p12_fewer_blueprints": false,
@@ -44503,7 +44552,7 @@
         "p15_higher_decadence": false,
         "p16_fewer_start_bp": false,
         "p17_hunger_double": false,
-        "p18_longer_events": false,
+        "p18_faster_sacrifice": false,
         "p19_glade_amber_tax": false,
         "p20_extra_impatience_death": false
       }
@@ -44527,8 +44576,8 @@
         "p5_fast_leaving": false,
         "p6_wet_soil_cost": false,
         "p7_food_tax": false,
-        "p8_fuel_tax": false,
-        "p9_slow_events": false,
+        "p8_service_tax": false,
+        "p9_slow_traders": false,
         "p10_half_trade": false,
         "p11_blight_plus": false,
         "p12_fewer_blueprints": false,
@@ -44537,7 +44586,7 @@
         "p15_higher_decadence": false,
         "p16_fewer_start_bp": false,
         "p17_hunger_double": false,
-        "p18_longer_events": false,
+        "p18_faster_sacrifice": false,
         "p19_glade_amber_tax": false,
         "p20_extra_impatience_death": false
       }
@@ -44561,8 +44610,8 @@
         "p5_fast_leaving": true,
         "p6_wet_soil_cost": false,
         "p7_food_tax": false,
-        "p8_fuel_tax": false,
-        "p9_slow_events": false,
+        "p8_service_tax": false,
+        "p9_slow_traders": false,
         "p10_half_trade": false,
         "p11_blight_plus": false,
         "p12_fewer_blueprints": false,
@@ -44571,7 +44620,7 @@
         "p15_higher_decadence": false,
         "p16_fewer_start_bp": false,
         "p17_hunger_double": false,
-        "p18_longer_events": false,
+        "p18_faster_sacrifice": false,
         "p19_glade_amber_tax": false,
         "p20_extra_impatience_death": false
       }
@@ -44595,8 +44644,8 @@
         "p5_fast_leaving": true,
         "p6_wet_soil_cost": true,
         "p7_food_tax": false,
-        "p8_fuel_tax": false,
-        "p9_slow_events": false,
+        "p8_service_tax": false,
+        "p9_slow_traders": false,
         "p10_half_trade": false,
         "p11_blight_plus": false,
         "p12_fewer_blueprints": false,
@@ -44605,7 +44654,7 @@
         "p15_higher_decadence": false,
         "p16_fewer_start_bp": false,
         "p17_hunger_double": false,
-        "p18_longer_events": false,
+        "p18_faster_sacrifice": false,
         "p19_glade_amber_tax": false,
         "p20_extra_impatience_death": false
       }
@@ -44629,8 +44678,8 @@
         "p5_fast_leaving": true,
         "p6_wet_soil_cost": true,
         "p7_food_tax": true,
-        "p8_fuel_tax": false,
-        "p9_slow_events": false,
+        "p8_service_tax": false,
+        "p9_slow_traders": false,
         "p10_half_trade": false,
         "p11_blight_plus": false,
         "p12_fewer_blueprints": false,
@@ -44639,7 +44688,7 @@
         "p15_higher_decadence": false,
         "p16_fewer_start_bp": false,
         "p17_hunger_double": false,
-        "p18_longer_events": false,
+        "p18_faster_sacrifice": false,
         "p19_glade_amber_tax": false,
         "p20_extra_impatience_death": false
       }
@@ -44663,8 +44712,8 @@
         "p5_fast_leaving": true,
         "p6_wet_soil_cost": true,
         "p7_food_tax": true,
-        "p8_fuel_tax": true,
-        "p9_slow_events": false,
+        "p8_service_tax": true,
+        "p9_slow_traders": false,
         "p10_half_trade": false,
         "p11_blight_plus": false,
         "p12_fewer_blueprints": false,
@@ -44673,7 +44722,7 @@
         "p15_higher_decadence": false,
         "p16_fewer_start_bp": false,
         "p17_hunger_double": false,
-        "p18_longer_events": false,
+        "p18_faster_sacrifice": false,
         "p19_glade_amber_tax": false,
         "p20_extra_impatience_death": false
       }
@@ -44697,8 +44746,8 @@
         "p5_fast_leaving": true,
         "p6_wet_soil_cost": true,
         "p7_food_tax": true,
-        "p8_fuel_tax": true,
-        "p9_slow_events": true,
+        "p8_service_tax": true,
+        "p9_slow_traders": true,
         "p10_half_trade": false,
         "p11_blight_plus": false,
         "p12_fewer_blueprints": false,
@@ -44707,7 +44756,7 @@
         "p15_higher_decadence": false,
         "p16_fewer_start_bp": false,
         "p17_hunger_double": false,
-        "p18_longer_events": false,
+        "p18_faster_sacrifice": false,
         "p19_glade_amber_tax": false,
         "p20_extra_impatience_death": false
       }
@@ -44731,8 +44780,8 @@
         "p5_fast_leaving": true,
         "p6_wet_soil_cost": true,
         "p7_food_tax": true,
-        "p8_fuel_tax": true,
-        "p9_slow_events": true,
+        "p8_service_tax": true,
+        "p9_slow_traders": true,
         "p10_half_trade": true,
         "p11_blight_plus": false,
         "p12_fewer_blueprints": false,
@@ -44741,7 +44790,7 @@
         "p15_higher_decadence": false,
         "p16_fewer_start_bp": false,
         "p17_hunger_double": false,
-        "p18_longer_events": false,
+        "p18_faster_sacrifice": false,
         "p19_glade_amber_tax": false,
         "p20_extra_impatience_death": false
       }
@@ -44765,8 +44814,8 @@
         "p5_fast_leaving": true,
         "p6_wet_soil_cost": true,
         "p7_food_tax": true,
-        "p8_fuel_tax": true,
-        "p9_slow_events": true,
+        "p8_service_tax": true,
+        "p9_slow_traders": true,
         "p10_half_trade": true,
         "p11_blight_plus": true,
         "p12_fewer_blueprints": false,
@@ -44775,7 +44824,7 @@
         "p15_higher_decadence": false,
         "p16_fewer_start_bp": false,
         "p17_hunger_double": false,
-        "p18_longer_events": false,
+        "p18_faster_sacrifice": false,
         "p19_glade_amber_tax": false,
         "p20_extra_impatience_death": false
       }
@@ -44799,8 +44848,8 @@
         "p5_fast_leaving": true,
         "p6_wet_soil_cost": true,
         "p7_food_tax": true,
-        "p8_fuel_tax": true,
-        "p9_slow_events": true,
+        "p8_service_tax": true,
+        "p9_slow_traders": true,
         "p10_half_trade": true,
         "p11_blight_plus": true,
         "p12_fewer_blueprints": true,
@@ -44809,7 +44858,7 @@
         "p15_higher_decadence": false,
         "p16_fewer_start_bp": false,
         "p17_hunger_double": false,
-        "p18_longer_events": false,
+        "p18_faster_sacrifice": false,
         "p19_glade_amber_tax": false,
         "p20_extra_impatience_death": false
       }
@@ -44833,8 +44882,8 @@
         "p5_fast_leaving": true,
         "p6_wet_soil_cost": true,
         "p7_food_tax": true,
-        "p8_fuel_tax": true,
-        "p9_slow_events": true,
+        "p8_service_tax": true,
+        "p9_slow_traders": true,
         "p10_half_trade": true,
         "p11_blight_plus": true,
         "p12_fewer_blueprints": true,
@@ -44843,7 +44892,7 @@
         "p15_higher_decadence": false,
         "p16_fewer_start_bp": false,
         "p17_hunger_double": false,
-        "p18_longer_events": false,
+        "p18_faster_sacrifice": false,
         "p19_glade_amber_tax": false,
         "p20_extra_impatience_death": false
       }
@@ -44867,8 +44916,8 @@
         "p5_fast_leaving": true,
         "p6_wet_soil_cost": true,
         "p7_food_tax": true,
-        "p8_fuel_tax": true,
-        "p9_slow_events": true,
+        "p8_service_tax": true,
+        "p9_slow_traders": true,
         "p10_half_trade": true,
         "p11_blight_plus": true,
         "p12_fewer_blueprints": true,
@@ -44877,7 +44926,7 @@
         "p15_higher_decadence": false,
         "p16_fewer_start_bp": false,
         "p17_hunger_double": false,
-        "p18_longer_events": false,
+        "p18_faster_sacrifice": false,
         "p19_glade_amber_tax": false,
         "p20_extra_impatience_death": false
       }
@@ -44901,8 +44950,8 @@
         "p5_fast_leaving": true,
         "p6_wet_soil_cost": true,
         "p7_food_tax": true,
-        "p8_fuel_tax": true,
-        "p9_slow_events": true,
+        "p8_service_tax": true,
+        "p9_slow_traders": true,
         "p10_half_trade": true,
         "p11_blight_plus": true,
         "p12_fewer_blueprints": true,
@@ -44911,7 +44960,7 @@
         "p15_higher_decadence": true,
         "p16_fewer_start_bp": false,
         "p17_hunger_double": false,
-        "p18_longer_events": false,
+        "p18_faster_sacrifice": false,
         "p19_glade_amber_tax": false,
         "p20_extra_impatience_death": false
       }
@@ -44935,8 +44984,8 @@
         "p5_fast_leaving": true,
         "p6_wet_soil_cost": true,
         "p7_food_tax": true,
-        "p8_fuel_tax": true,
-        "p9_slow_events": true,
+        "p8_service_tax": true,
+        "p9_slow_traders": true,
         "p10_half_trade": true,
         "p11_blight_plus": true,
         "p12_fewer_blueprints": true,
@@ -44945,7 +44994,7 @@
         "p15_higher_decadence": true,
         "p16_fewer_start_bp": true,
         "p17_hunger_double": false,
-        "p18_longer_events": false,
+        "p18_faster_sacrifice": false,
         "p19_glade_amber_tax": false,
         "p20_extra_impatience_death": false
       }
@@ -44969,8 +45018,8 @@
         "p5_fast_leaving": true,
         "p6_wet_soil_cost": true,
         "p7_food_tax": true,
-        "p8_fuel_tax": true,
-        "p9_slow_events": true,
+        "p8_service_tax": true,
+        "p9_slow_traders": true,
         "p10_half_trade": true,
         "p11_blight_plus": true,
         "p12_fewer_blueprints": true,
@@ -44979,7 +45028,7 @@
         "p15_higher_decadence": true,
         "p16_fewer_start_bp": true,
         "p17_hunger_double": true,
-        "p18_longer_events": false,
+        "p18_faster_sacrifice": false,
         "p19_glade_amber_tax": false,
         "p20_extra_impatience_death": false
       }
@@ -45003,8 +45052,8 @@
         "p5_fast_leaving": true,
         "p6_wet_soil_cost": true,
         "p7_food_tax": true,
-        "p8_fuel_tax": true,
-        "p9_slow_events": true,
+        "p8_service_tax": true,
+        "p9_slow_traders": true,
         "p10_half_trade": true,
         "p11_blight_plus": true,
         "p12_fewer_blueprints": true,
@@ -45013,7 +45062,7 @@
         "p15_higher_decadence": true,
         "p16_fewer_start_bp": true,
         "p17_hunger_double": true,
-        "p18_longer_events": true,
+        "p18_faster_sacrifice": true,
         "p19_glade_amber_tax": false,
         "p20_extra_impatience_death": false
       }
@@ -45037,8 +45086,8 @@
         "p5_fast_leaving": true,
         "p6_wet_soil_cost": true,
         "p7_food_tax": true,
-        "p8_fuel_tax": true,
-        "p9_slow_events": true,
+        "p8_service_tax": true,
+        "p9_slow_traders": true,
         "p10_half_trade": true,
         "p11_blight_plus": true,
         "p12_fewer_blueprints": true,
@@ -45047,7 +45096,7 @@
         "p15_higher_decadence": true,
         "p16_fewer_start_bp": true,
         "p17_hunger_double": true,
-        "p18_longer_events": true,
+        "p18_faster_sacrifice": true,
         "p19_glade_amber_tax": true,
         "p20_extra_impatience_death": false
       }
@@ -45071,8 +45120,8 @@
         "p5_fast_leaving": true,
         "p6_wet_soil_cost": true,
         "p7_food_tax": true,
-        "p8_fuel_tax": true,
-        "p9_slow_events": true,
+        "p8_service_tax": true,
+        "p9_slow_traders": true,
         "p10_half_trade": true,
         "p11_blight_plus": true,
         "p12_fewer_blueprints": true,
@@ -45081,7 +45130,7 @@
         "p15_higher_decadence": true,
         "p16_fewer_start_bp": true,
         "p17_hunger_double": true,
-        "p18_longer_events": true,
+        "p18_faster_sacrifice": true,
         "p19_glade_amber_tax": true,
         "p20_extra_impatience_death": true
       }
@@ -51790,6 +51839,4034 @@
       "zh": "竹林平原",
       "en": "Bamboo Flats",
       "desc_zh": "一片郁郁葱葱、绿意盎然的广阔区域，覆盖着无边无际的竹林。这里是羽喙兽的家园，这是一种温顺的巨型生物，它们最喜欢享用泪滴竹的甜美茎叶。"
+    }
+  },
+  "deposits": {
+    "Lake - Algae - Big": {
+      "id": "Lake - Algae - Big",
+      "kind": "lake",
+      "primaryGood": "[Mat Raw] Algae",
+      "extraGoods": [
+        {
+          "good": "[Food Raw] Herbs",
+          "amount": 2,
+          "chance": 0.5
+        },
+        {
+          "good": "[Food Raw] Fish",
+          "amount": 2,
+          "chance": 0.2
+        }
+      ],
+      "resourceSize": "Large",
+      "minGrade": 2,
+      "charges": 80
+    },
+    "Lake - Algae - Small": {
+      "id": "Lake - Algae - Small",
+      "kind": "lake",
+      "primaryGood": "[Mat Raw] Algae",
+      "extraGoods": [
+        {
+          "good": "[Food Raw] Herbs",
+          "amount": 1,
+          "chance": 0.4
+        }
+      ],
+      "resourceSize": "Small",
+      "minGrade": 1,
+      "charges": 60
+    },
+    "Lake - Fish - Big": {
+      "id": "Lake - Fish - Big",
+      "kind": "lake",
+      "primaryGood": "[Food Raw] Fish",
+      "extraGoods": [
+        {
+          "good": "[Mat Raw] Scales",
+          "amount": 2,
+          "chance": 0.5
+        }
+      ],
+      "resourceSize": "Large",
+      "minGrade": 2,
+      "charges": 80
+    },
+    "Lake - Fish - Small": {
+      "id": "Lake - Fish - Small",
+      "kind": "lake",
+      "primaryGood": "[Food Raw] Fish",
+      "extraGoods": [
+        {
+          "good": "[Mat Raw] Scales",
+          "amount": 1,
+          "chance": 0.4
+        }
+      ],
+      "resourceSize": "Small",
+      "minGrade": 1,
+      "charges": 60
+    },
+    "Lake - Scales - Big": {
+      "id": "Lake - Scales - Big",
+      "kind": "lake",
+      "primaryGood": "[Mat Raw] Scales",
+      "extraGoods": [
+        {
+          "good": "[Crafting] Sea Marrow",
+          "amount": 2,
+          "chance": 0.5
+        },
+        {
+          "good": "[Food Raw] Fish",
+          "amount": 2,
+          "chance": 0.3
+        }
+      ],
+      "resourceSize": "Large",
+      "minGrade": 2,
+      "charges": 80
+    },
+    "Lake - Scales - Small": {
+      "id": "Lake - Scales - Small",
+      "kind": "lake",
+      "primaryGood": "[Mat Raw] Scales",
+      "extraGoods": [
+        {
+          "good": "[Crafting] Sea Marrow",
+          "amount": 1,
+          "chance": 0.4
+        }
+      ],
+      "resourceSize": "Small",
+      "minGrade": 1,
+      "charges": 60
+    },
+    "Lake - Toxic Slug - Big": {
+      "id": "Lake - Toxic Slug - Big",
+      "kind": "lake",
+      "primaryGood": "[Food Raw] Fish",
+      "extraGoods": [
+        {
+          "good": "[Mat Raw] Scales",
+          "amount": 2,
+          "chance": 0.5
+        },
+        {
+          "good": "[Mat Raw] Algae",
+          "amount": 2,
+          "chance": 0.5
+        }
+      ],
+      "resourceSize": "Gigantic",
+      "minGrade": 2,
+      "charges": 120
+    },
+    "Marsh Infinite Node Grain": {
+      "id": "Marsh Infinite Node Grain",
+      "kind": "deposit",
+      "primaryGood": "[Food Raw] Grain",
+      "extraGoods": [
+        {
+          "good": "[Mat Raw] Reeds",
+          "amount": 1,
+          "chance": 0.4
+        },
+        {
+          "good": "[Food Raw] Herbs",
+          "amount": 1,
+          "chance": 0.4
+        },
+        {
+          "good": "[Crafting] Oil",
+          "amount": 1,
+          "chance": 0.3
+        },
+        {
+          "good": "[Valuable] Amber",
+          "amount": 1,
+          "chance": 0.05
+        }
+      ],
+      "resourceSize": "Gigantic",
+      "minGrade": 2,
+      "charges": 999
+    },
+    "Marsh Infinite Node Meat": {
+      "id": "Marsh Infinite Node Meat",
+      "kind": "deposit",
+      "primaryGood": "[Food Raw] Meat",
+      "extraGoods": [
+        {
+          "good": "[Mat Raw] Leather",
+          "amount": 1,
+          "chance": 0.4
+        },
+        {
+          "good": "[Crafting] Sea Marrow",
+          "amount": 1,
+          "chance": 0.3
+        },
+        {
+          "good": "[Food Processed] Jerky",
+          "amount": 1,
+          "chance": 0.3
+        },
+        {
+          "good": "[Metal] Crystalized Dew",
+          "amount": 1,
+          "chance": 0.3
+        }
+      ],
+      "resourceSize": "Gigantic",
+      "minGrade": 2,
+      "charges": 999
+    },
+    "Marsh Infinite Node Mushrooms": {
+      "id": "Marsh Infinite Node Mushrooms",
+      "kind": "deposit",
+      "primaryGood": "[Food Raw] Mushrooms",
+      "extraGoods": [
+        {
+          "good": "[Crafting] Dye",
+          "amount": 1,
+          "chance": 0.4
+        },
+        {
+          "good": "[Vessel] Waterskin",
+          "amount": 1,
+          "chance": 0.4
+        },
+        {
+          "good": "[Food Raw] Insects",
+          "amount": 1,
+          "chance": 0.4
+        },
+        {
+          "good": "[Food Processed] Pickled Goods",
+          "amount": 1,
+          "chance": 0.3
+        }
+      ],
+      "resourceSize": "Gigantic",
+      "minGrade": 2,
+      "charges": 999
+    },
+    "Marsh Node Big Reptile Nest - Big": {
+      "id": "Marsh Node Big Reptile Nest - Big",
+      "kind": "deposit",
+      "primaryGood": "[Food Raw] Meat",
+      "extraGoods": [
+        {
+          "good": "[Mat Raw] Leather",
+          "amount": 1,
+          "chance": 1.0
+        },
+        {
+          "good": "[Mat Raw] Leather",
+          "amount": 1,
+          "chance": 0.6
+        },
+        {
+          "good": "[Food Raw] Eggs",
+          "amount": 1,
+          "chance": 0.2
+        }
+      ],
+      "resourceSize": "Large",
+      "minGrade": 2,
+      "charges": 70
+    },
+    "Marsh Node Big Reptile Nest - Small": {
+      "id": "Marsh Node Big Reptile Nest - Small",
+      "kind": "deposit",
+      "primaryGood": "[Food Raw] Meat",
+      "extraGoods": [
+        {
+          "good": "[Mat Raw] Leather",
+          "amount": 1,
+          "chance": 0.2
+        }
+      ],
+      "resourceSize": "Small",
+      "minGrade": 1,
+      "charges": 15
+    },
+    "Marsh Node Insect Nest - Big": {
+      "id": "Marsh Node Insect Nest - Big",
+      "kind": "deposit",
+      "primaryGood": "[Food Raw] Insects",
+      "extraGoods": [
+        {
+          "good": "[Food Raw] Insects",
+          "amount": 1,
+          "chance": 0.6
+        }
+      ],
+      "resourceSize": "Large",
+      "minGrade": 2,
+      "charges": 70
+    },
+    "Marsh Node Insect Nest - Small": {
+      "id": "Marsh Node Insect Nest - Small",
+      "kind": "deposit",
+      "primaryGood": "[Food Raw] Insects",
+      "extraGoods": [
+        {
+          "good": "[Food Raw] Insects",
+          "amount": 1,
+          "chance": 0.2
+        }
+      ],
+      "resourceSize": "Small",
+      "minGrade": 1,
+      "charges": 15
+    },
+    "Marsh Node Mushroom Deposit - Big": {
+      "id": "Marsh Node Mushroom Deposit - Big",
+      "kind": "deposit",
+      "primaryGood": "[Food Raw] Mushrooms",
+      "extraGoods": [
+        {
+          "good": "[Food Raw] Insects",
+          "amount": 1,
+          "chance": 0.4
+        }
+      ],
+      "resourceSize": "Large",
+      "minGrade": 2,
+      "charges": 70
+    },
+    "Marsh Node Mushroom Deposit - Small": {
+      "id": "Marsh Node Mushroom Deposit - Small",
+      "kind": "deposit",
+      "primaryGood": "[Food Raw] Mushrooms",
+      "extraGoods": [
+        {
+          "good": "[Food Raw] Insects",
+          "amount": 1,
+          "chance": 0.2
+        }
+      ],
+      "resourceSize": "Small",
+      "minGrade": 1,
+      "charges": 15
+    },
+    "Marsh Node Small Reptile Nest - Big": {
+      "id": "Marsh Node Small Reptile Nest - Big",
+      "kind": "deposit",
+      "primaryGood": "[Food Raw] Eggs",
+      "extraGoods": [
+        {
+          "good": "[Mat Raw] Leather",
+          "amount": 1,
+          "chance": 0.4
+        },
+        {
+          "good": "[Food Raw] Meat",
+          "amount": 1,
+          "chance": 0.2
+        }
+      ],
+      "resourceSize": "Large",
+      "minGrade": 2,
+      "charges": 70
+    },
+    "Marsh Node Small Reptile Nest - Small": {
+      "id": "Marsh Node Small Reptile Nest - Small",
+      "kind": "deposit",
+      "primaryGood": "[Food Raw] Eggs",
+      "extraGoods": [
+        {
+          "good": "[Mat Raw] Leather",
+          "amount": 1,
+          "chance": 0.2
+        }
+      ],
+      "resourceSize": "Small",
+      "minGrade": 1,
+      "charges": 15
+    },
+    "Marsh Node Stone Deposit - Big": {
+      "id": "Marsh Node Stone Deposit - Big",
+      "kind": "deposit",
+      "primaryGood": "[Mat Raw] Stone",
+      "extraGoods": [
+        {
+          "good": "[Mat Raw] Algae",
+          "amount": 1,
+          "chance": 0.4
+        },
+        {
+          "good": "[Food Raw] Insects",
+          "amount": 1,
+          "chance": 0.3
+        },
+        {
+          "good": "[Metal] Copper Ore",
+          "amount": 1,
+          "chance": 0.1
+        }
+      ],
+      "resourceSize": "Large",
+      "minGrade": 2,
+      "charges": 60
+    },
+    "Marsh Node Stone Deposit - Small": {
+      "id": "Marsh Node Stone Deposit - Small",
+      "kind": "deposit",
+      "primaryGood": "[Mat Raw] Stone",
+      "extraGoods": [
+        {
+          "good": "[Mat Raw] Algae",
+          "amount": 1,
+          "chance": 0.3
+        },
+        {
+          "good": "[Food Raw] Insects",
+          "amount": 1,
+          "chance": 0.2
+        }
+      ],
+      "resourceSize": "Small",
+      "minGrade": 1,
+      "charges": 20
+    },
+    "Moor Node Herbs - Big": {
+      "id": "Moor Node Herbs - Big",
+      "kind": "deposit",
+      "primaryGood": "[Food Raw] Herbs",
+      "extraGoods": [
+        {
+          "good": "[Food Raw] Berries",
+          "amount": 1,
+          "chance": 0.4
+        },
+        {
+          "good": "[Mat Raw] Plant Fibre",
+          "amount": 1,
+          "chance": 0.2
+        }
+      ],
+      "resourceSize": "Large",
+      "minGrade": 2,
+      "charges": 70
+    },
+    "Moor Node Herbs - Small": {
+      "id": "Moor Node Herbs - Small",
+      "kind": "deposit",
+      "primaryGood": "[Food Raw] Herbs",
+      "extraGoods": [
+        {
+          "good": "[Food Raw] Berries",
+          "amount": 1,
+          "chance": 0.2
+        }
+      ],
+      "resourceSize": "Small",
+      "minGrade": 1,
+      "charges": 15
+    },
+    "Moor Node Reed Deposit - Big": {
+      "id": "Moor Node Reed Deposit - Big",
+      "kind": "deposit",
+      "primaryGood": "[Mat Raw] Reeds",
+      "extraGoods": [
+        {
+          "good": "[Food Raw] Roots",
+          "amount": 1,
+          "chance": 0.4
+        },
+        {
+          "good": "[Mat Raw] Clay",
+          "amount": 1,
+          "chance": 0.4
+        }
+      ],
+      "resourceSize": "Large",
+      "minGrade": 2,
+      "charges": 60
+    },
+    "Moor Node Reed Deposit - Small": {
+      "id": "Moor Node Reed Deposit - Small",
+      "kind": "deposit",
+      "primaryGood": "[Mat Raw] Reeds",
+      "extraGoods": [
+        {
+          "good": "[Food Raw] Roots",
+          "amount": 1,
+          "chance": 0.2
+        },
+        {
+          "good": "[Mat Raw] Clay",
+          "amount": 1,
+          "chance": 0.2
+        }
+      ],
+      "resourceSize": "Small",
+      "minGrade": 1,
+      "charges": 20
+    },
+    "Moor Node Swamp Wheat - Big": {
+      "id": "Moor Node Swamp Wheat - Big",
+      "kind": "deposit",
+      "primaryGood": "[Food Raw] Grain",
+      "extraGoods": [
+        {
+          "good": "[Mat Raw] Plant Fibre",
+          "amount": 1,
+          "chance": 1.0
+        },
+        {
+          "good": "[Mat Raw] Plant Fibre",
+          "amount": 1,
+          "chance": 0.2
+        }
+      ],
+      "resourceSize": "Large",
+      "minGrade": 2,
+      "charges": 70
+    },
+    "Moor Node Swamp Wheat - Small": {
+      "id": "Moor Node Swamp Wheat - Small",
+      "kind": "deposit",
+      "primaryGood": "[Food Raw] Grain",
+      "extraGoods": [
+        {
+          "good": "[Mat Raw] Plant Fibre",
+          "amount": 1,
+          "chance": 0.2
+        }
+      ],
+      "resourceSize": "Small",
+      "minGrade": 1,
+      "charges": 12
+    },
+    "Universal Node Clay Deposit - Big": {
+      "id": "Universal Node Clay Deposit - Big",
+      "kind": "deposit",
+      "primaryGood": "[Mat Raw] Clay",
+      "extraGoods": [
+        {
+          "good": "[Metal] Copper Ore",
+          "amount": 1,
+          "chance": 0.75
+        },
+        {
+          "good": "[Food Raw] Roots",
+          "amount": 1,
+          "chance": 0.3
+        }
+      ],
+      "resourceSize": "Large",
+      "minGrade": 2,
+      "charges": 60
+    },
+    "Universal Node Clay Deposit - Small": {
+      "id": "Universal Node Clay Deposit - Small",
+      "kind": "deposit",
+      "primaryGood": "[Mat Raw] Clay",
+      "extraGoods": [
+        {
+          "good": "[Metal] Copper Ore",
+          "amount": 1,
+          "chance": 0.5
+        },
+        {
+          "good": "[Food Raw] Roots",
+          "amount": 1,
+          "chance": 0.2
+        }
+      ],
+      "resourceSize": "Small",
+      "minGrade": 1,
+      "charges": 20
+    },
+    "Universal Node Dewberries - Big": {
+      "id": "Universal Node Dewberries - Big",
+      "kind": "deposit",
+      "primaryGood": "[Food Raw] Berries",
+      "extraGoods": [
+        {
+          "good": "[Food Raw] Berries",
+          "amount": 1,
+          "chance": 0.8
+        }
+      ],
+      "resourceSize": "Large",
+      "minGrade": 2,
+      "charges": 70
+    },
+    "Universal Node Dewberries - Small": {
+      "id": "Universal Node Dewberries - Small",
+      "kind": "deposit",
+      "primaryGood": "[Food Raw] Berries",
+      "extraGoods": [
+        {
+          "good": "[Food Raw] Berries",
+          "amount": 1,
+          "chance": 0.2
+        }
+      ],
+      "resourceSize": "Small",
+      "minGrade": 1,
+      "charges": 15
+    },
+    "Universal Node Leather - Big": {
+      "id": "Universal Node Leather - Big",
+      "kind": "deposit",
+      "primaryGood": "[Mat Raw] Leather",
+      "extraGoods": [
+        {
+          "good": "[Mat Raw] Leather",
+          "amount": 1,
+          "chance": 1.0
+        },
+        {
+          "good": "[Food Raw] Meat",
+          "amount": 1,
+          "chance": 0.4
+        },
+        {
+          "good": "[Crafting] Salt",
+          "amount": 1,
+          "chance": 0.2
+        }
+      ],
+      "resourceSize": "Large",
+      "minGrade": 2,
+      "charges": 60
+    },
+    "Universal Node Leather - Small": {
+      "id": "Universal Node Leather - Small",
+      "kind": "deposit",
+      "primaryGood": "[Mat Raw] Leather",
+      "extraGoods": [
+        {
+          "good": "[Food Raw] Meat",
+          "amount": 1,
+          "chance": 0.2
+        },
+        {
+          "good": "[Crafting] Salt",
+          "amount": 1,
+          "chance": 0.1
+        }
+      ],
+      "resourceSize": "Small",
+      "minGrade": 1,
+      "charges": 20
+    },
+    "Universal Node Mushroom Deposit - Big": {
+      "id": "Universal Node Mushroom Deposit - Big",
+      "kind": "deposit",
+      "primaryGood": "[Food Raw] Mushrooms",
+      "extraGoods": [
+        {
+          "good": "[Food Raw] Insects",
+          "amount": 1,
+          "chance": 0.4
+        }
+      ],
+      "resourceSize": "Large",
+      "minGrade": 2,
+      "charges": 70
+    },
+    "Universal Node Mushroom Deposit - Small": {
+      "id": "Universal Node Mushroom Deposit - Small",
+      "kind": "deposit",
+      "primaryGood": "[Food Raw] Mushrooms",
+      "extraGoods": [
+        {
+          "good": "[Food Raw] Insects",
+          "amount": 1,
+          "chance": 0.2
+        }
+      ],
+      "resourceSize": "Small",
+      "minGrade": 1,
+      "charges": 15
+    },
+    "Universal Node Root Deposit - Big": {
+      "id": "Universal Node Root Deposit - Big",
+      "kind": "deposit",
+      "primaryGood": "[Food Raw] Roots",
+      "extraGoods": [
+        {
+          "good": "[Food Raw] Herbs",
+          "amount": 1,
+          "chance": 0.3
+        },
+        {
+          "good": "[Mat Raw] Resin",
+          "amount": 1,
+          "chance": 0.3
+        }
+      ],
+      "resourceSize": "Large",
+      "minGrade": 2,
+      "charges": 70
+    },
+    "Universal Node Root Deposit - Small": {
+      "id": "Universal Node Root Deposit - Small",
+      "kind": "deposit",
+      "primaryGood": "[Food Raw] Roots",
+      "extraGoods": [
+        {
+          "good": "[Food Raw] Herbs",
+          "amount": 1,
+          "chance": 0.2
+        }
+      ],
+      "resourceSize": "Small",
+      "minGrade": 1,
+      "charges": 15
+    },
+    "Universal Node Sea Marrow Deposit - Big": {
+      "id": "Universal Node Sea Marrow Deposit - Big",
+      "kind": "deposit",
+      "primaryGood": "[Crafting] Sea Marrow",
+      "extraGoods": [
+        {
+          "good": "[Crafting] Sea Marrow",
+          "amount": 1,
+          "chance": 1.0
+        },
+        {
+          "good": "[Mat Raw] Stone",
+          "amount": 1,
+          "chance": 0.5
+        },
+        {
+          "good": "[Valuable] Ancient Tablet",
+          "amount": 1,
+          "chance": 0.01
+        }
+      ],
+      "resourceSize": "Large",
+      "minGrade": 2,
+      "charges": 60
+    },
+    "Universal Node Sea Marrow Deposit - Small": {
+      "id": "Universal Node Sea Marrow Deposit - Small",
+      "kind": "deposit",
+      "primaryGood": "[Crafting] Sea Marrow",
+      "extraGoods": [
+        {
+          "good": "[Crafting] Sea Marrow",
+          "amount": 1,
+          "chance": 0.8
+        },
+        {
+          "good": "[Mat Raw] Stone",
+          "amount": 1,
+          "chance": 0.4
+        }
+      ],
+      "resourceSize": "Small",
+      "minGrade": 1,
+      "charges": 20
+    },
+    "Universal Node Stone Deposit - Big": {
+      "id": "Universal Node Stone Deposit - Big",
+      "kind": "deposit",
+      "primaryGood": "[Mat Raw] Stone",
+      "extraGoods": [
+        {
+          "good": "[Food Raw] Roots",
+          "amount": 1,
+          "chance": 0.3
+        },
+        {
+          "good": "[Food Raw] Insects",
+          "amount": 1,
+          "chance": 0.3
+        },
+        {
+          "good": "[Metal] Copper Ore",
+          "amount": 1,
+          "chance": 0.1
+        }
+      ],
+      "resourceSize": "Large",
+      "minGrade": 2,
+      "charges": 60
+    },
+    "Universal Node Stone Deposit - Small": {
+      "id": "Universal Node Stone Deposit - Small",
+      "kind": "deposit",
+      "primaryGood": "[Mat Raw] Stone",
+      "extraGoods": [
+        {
+          "good": "[Food Raw] Roots",
+          "amount": 1,
+          "chance": 0.2
+        },
+        {
+          "good": "[Food Raw] Insects",
+          "amount": 1,
+          "chance": 0.2
+        }
+      ],
+      "resourceSize": "Small",
+      "minGrade": 1,
+      "charges": 20
+    },
+    "Universal Node Stone Deposit - Small - Petrified Necropolis": {
+      "id": "Universal Node Stone Deposit - Small - Petrified Necropolis",
+      "kind": "deposit",
+      "primaryGood": "[Mat Raw] Stone",
+      "extraGoods": [
+        {
+          "good": "[Food Raw] Meat",
+          "amount": 1,
+          "chance": 0.3
+        },
+        {
+          "good": "[Crafting] Sea Marrow",
+          "amount": 1,
+          "chance": 0.1
+        }
+      ],
+      "resourceSize": "Small",
+      "minGrade": 1,
+      "charges": 20
+    },
+    "Universal Node Stormbird Nest - Big": {
+      "id": "Universal Node Stormbird Nest - Big",
+      "kind": "deposit",
+      "primaryGood": "[Food Raw] Eggs",
+      "extraGoods": [
+        {
+          "good": "[Food Raw] Meat",
+          "amount": 1,
+          "chance": 0.4
+        }
+      ],
+      "resourceSize": "Large",
+      "minGrade": 2,
+      "charges": 70
+    },
+    "Universal Node Stormbird Nest - Small": {
+      "id": "Universal Node Stormbird Nest - Small",
+      "kind": "deposit",
+      "primaryGood": "[Food Raw] Eggs",
+      "extraGoods": [
+        {
+          "good": "[Food Raw] Meat",
+          "amount": 1,
+          "chance": 0.2
+        }
+      ],
+      "resourceSize": "Small",
+      "minGrade": 1,
+      "charges": 15
+    },
+    "Wood Node Flax - Big": {
+      "id": "Wood Node Flax - Big",
+      "kind": "deposit",
+      "primaryGood": "[Mat Raw] Plant Fibre",
+      "extraGoods": [
+        {
+          "good": "[Mat Raw] Clay",
+          "amount": 1,
+          "chance": 0.5
+        },
+        {
+          "good": "[Food Raw] Insects",
+          "amount": 1,
+          "chance": 0.3
+        }
+      ],
+      "resourceSize": "Large",
+      "minGrade": 2,
+      "charges": 60
+    },
+    "Wood Node Flax - Small": {
+      "id": "Wood Node Flax - Small",
+      "kind": "deposit",
+      "primaryGood": "[Mat Raw] Plant Fibre",
+      "extraGoods": [
+        {
+          "good": "[Mat Raw] Clay",
+          "amount": 1,
+          "chance": 0.25
+        },
+        {
+          "good": "[Food Raw] Insects",
+          "amount": 1,
+          "chance": 0.2
+        }
+      ],
+      "resourceSize": "Small",
+      "minGrade": 1,
+      "charges": 20
+    },
+    "Wood Node Moss Broccoli - Big": {
+      "id": "Wood Node Moss Broccoli - Big",
+      "kind": "deposit",
+      "primaryGood": "[Food Raw] Vegetables",
+      "extraGoods": [
+        {
+          "good": "[Food Raw] Insects",
+          "amount": 1,
+          "chance": 0.4
+        },
+        {
+          "good": "[Food Raw] Roots",
+          "amount": 1,
+          "chance": 0.2
+        }
+      ],
+      "resourceSize": "Large",
+      "minGrade": 2,
+      "charges": 70
+    },
+    "Wood Node Moss Broccoli - Small": {
+      "id": "Wood Node Moss Broccoli - Small",
+      "kind": "deposit",
+      "primaryGood": "[Food Raw] Vegetables",
+      "extraGoods": [
+        {
+          "good": "[Food Raw] Insects",
+          "amount": 1,
+          "chance": 0.3
+        }
+      ],
+      "resourceSize": "Small",
+      "minGrade": 1,
+      "charges": 15
+    },
+    "Wood Node Snail Broodmother - Big": {
+      "id": "Wood Node Snail Broodmother - Big",
+      "kind": "deposit",
+      "primaryGood": "[Food Raw] Meat",
+      "extraGoods": [
+        {
+          "good": "[Mat Raw] Leather",
+          "amount": 1,
+          "chance": 1.0
+        }
+      ],
+      "resourceSize": "Large",
+      "minGrade": 2,
+      "charges": 70
+    },
+    "Wood Node Snail Broodmother - Small": {
+      "id": "Wood Node Snail Broodmother - Small",
+      "kind": "deposit",
+      "primaryGood": "[Food Raw] Meat",
+      "extraGoods": [
+        {
+          "good": "[Mat Raw] Leather",
+          "amount": 1,
+          "chance": 0.2
+        }
+      ],
+      "resourceSize": "Small",
+      "minGrade": 1,
+      "charges": 15
+    },
+    "Wood Node Wormtongue Nest - Big": {
+      "id": "Wood Node Wormtongue Nest - Big",
+      "kind": "deposit",
+      "primaryGood": "[Food Raw] Insects",
+      "extraGoods": [
+        {
+          "good": "[Food Raw] Meat",
+          "amount": 1,
+          "chance": 0.4
+        },
+        {
+          "good": "[Food Raw] Eggs",
+          "amount": 1,
+          "chance": 0.2
+        }
+      ],
+      "resourceSize": "Large",
+      "minGrade": 2,
+      "charges": 70
+    },
+    "Wood Node Wormtongue Nest - Small": {
+      "id": "Wood Node Wormtongue Nest - Small",
+      "kind": "deposit",
+      "primaryGood": "[Food Raw] Insects",
+      "extraGoods": [
+        {
+          "good": "[Food Raw] Meat",
+          "amount": 1,
+          "chance": 0.2
+        }
+      ],
+      "resourceSize": "Small",
+      "minGrade": 1,
+      "charges": 15
+    }
+  },
+  "capital_structures": {
+    "0_Square": {
+      "id": "0_Square",
+      "zh": "昏暗广场",
+      "en": "Dim Square",
+      "displayKey": "Citadel_Square_Name",
+      "descKey": "Capital_Provisioner_Desc",
+      "upgrades": [
+        "Dim Square Level 01",
+        "Dim Square Level 02",
+        "Dim Square Level 03",
+        "Dim Square Level 04",
+        "Dim Square Level 05",
+        "Dim Square Level 06",
+        "Dim Square Level 07",
+        "Dim Square Level 08",
+        "Dim Square Level 09",
+        "Dim Square Level 10",
+        "Dim Square Level 11",
+        "Dim Square Level 12",
+        "Dim Square Level 13"
+      ]
+    },
+    "1_Forge": {
+      "id": "1_Forge",
+      "zh": "黄铜锻造厂",
+      "en": "Brass Forge",
+      "displayKey": "Citadel_Structure_Forge_Name",
+      "descKey": "Capital_Refinery_Desc",
+      "upgrades": [
+        "Brass Forge Level 01",
+        "Brass Forge Level 02",
+        "Brass Forge Level 03",
+        "Brass Forge Level 04",
+        "Brass Forge Level 05",
+        "Brass Forge Level 06",
+        "Brass Forge Level 07",
+        "Brass Forge Level 08",
+        "Brass Forge Level 09",
+        "Brass Forge Level 10",
+        "Brass Forge Level 11",
+        "Brass Forge Level 12",
+        "Brass Forge Level 13",
+        "Brass Forge Level 14"
+      ]
+    },
+    "2_Pionieer": {
+      "id": "2_Pionieer",
+      "zh": "先驱者之门",
+      "en": "Pioneers' Gate",
+      "displayKey": "Citadel_Gate_Name",
+      "descKey": "Capital_Provisioner_Desc",
+      "upgrades": [
+        "Pioneers Gate Level 01",
+        "Pioneers Gate Level 02",
+        "Pioneers Gate Level 03",
+        "Pioneers Gate Level 04",
+        "Pioneers Gate Level 05",
+        "Pioneers Gate Level 06",
+        "Pioneers Gate Level 07",
+        "Pioneers Gate Level 08",
+        "Pioneers Gate Level 09",
+        "Pioneers Gate Level 10",
+        "Pioneers Gate Level 11",
+        "Pioneers Gate Level 12"
+      ]
+    },
+    "3_Archives": {
+      "id": "3_Archives",
+      "zh": "黑曜石档案",
+      "en": "Obsidian Archive",
+      "displayKey": "Citadel_Structure_Library_Name",
+      "descKey": "Capital_Library_Description",
+      "upgrades": [
+        "Obsidian Archives Level 01",
+        "Obsidian Archives Level 02",
+        "Obsidian Archives Level 03",
+        "Obsidian Archives Level 04",
+        "Obsidian Archives Level 05",
+        "Obsidian Archives Level 06",
+        "Obsidian Archives Level 07",
+        "Obsidian Archives Level 08",
+        "Obsidian Archives Level 09",
+        "Obsidian Archives Level 10",
+        "Obsidian Archives Level 11",
+        "Obsidian Archives Level 12",
+        "Obsidian Archives Level 13",
+        "Obsidian Archives Level 14",
+        "Obsidian Archives Level 15",
+        "Obsidian Archives Level 16",
+        "Obsidian Archives Level 17",
+        "Obsidian Archives Level 18",
+        "Obsidian Archives Level 19",
+        "Obsidian Archives Level 20"
+      ]
+    },
+    "4_Temple": {
+      "id": "4_Temple",
+      "zh": "警戒之火修道院",
+      "en": "Monastery of the Vigilant Flame",
+      "displayKey": "Citadel_Structure_Monastery_Name",
+      "descKey": "Capital_Temple_Desc",
+      "upgrades": [
+        "Monastery Level 01",
+        "Monastery Level 02",
+        "Monastery Level 03",
+        "Monastery Level 04",
+        "Monastery Level 05",
+        "Monastery Level 06",
+        "Monastery Level 07",
+        "Monastery Level 08",
+        "Monastery Level 09",
+        "Monastery Level 10",
+        "Monastery Level 11",
+        "Monastery Level 12",
+        "Monastery Level 13"
+      ]
+    },
+    "5_FirstDawn": {
+      "id": "5_FirstDawn",
+      "zh": "第一黎明总部",
+      "en": "First Dawn Headquarters",
+      "displayKey": "Citadel_Structure_Headquaters_Name",
+      "descKey": "Capital_Provisioner_Desc",
+      "upgrades": [
+        "First Dawn Level 01",
+        "First Dawn Level 02",
+        "First Dawn Level 03",
+        "First Dawn Level 04",
+        "First Dawn Level 05",
+        "First Dawn Level 06",
+        "First Dawn Level 07",
+        "First Dawn Level 08",
+        "First Dawn Level 09",
+        "First Dawn Level 10",
+        "First Dawn Level 11",
+        "First Dawn Level 12",
+        "First Dawn Level 13"
+      ]
+    },
+    "6_ResearchTower": {
+      "id": "6_ResearchTower",
+      "zh": "先锋尖塔",
+      "en": "Vanguard Spire",
+      "displayKey": "Citadel_Structure_Spire_Name",
+      "descKey": "Capital_ResearchTower_Desc",
+      "upgrades": [
+        "Vanguard Spire Level 01",
+        "Vanguard Spire Level 02",
+        "Vanguard Spire Level 03",
+        "Vanguard Spire Level 04",
+        "Vanguard Spire Level 05",
+        "Vanguard Spire Level 06",
+        "Vanguard Spire Level 07",
+        "Vanguard Spire Level 08",
+        "Vanguard Spire Level 09",
+        "Vanguard Spire Level 10",
+        "Vanguard Spire Level 11",
+        "Vanguard Spire Level 12",
+        "Vanguard Spire Level 13",
+        "Vanguard Spire Level 14"
+      ]
+    }
+  },
+  "capital_upgrades": {
+    "Dim Square Level 01": {
+      "id": "Dim Square Level 01",
+      "structure_id": "0_Square",
+      "structure_zh": "昏暗广场",
+      "structure_en": "Dim Square",
+      "level_index": 1,
+      "required_level": 4,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 18
+      },
+      "rewards": [
+        {
+          "type": "TraderInterval",
+          "id": "Meta Reward Trader Arrival",
+          "zh": "商人更快到达",
+          "en": "Quicker Trader Arrival",
+          "desc_zh": "商人到达速度永久性 +3%。"
+        },
+        {
+          "type": "TradeRoutes",
+          "id": "Trade Routes Activation",
+          "zh": "贸易路线",
+          "en": "Trade Routes",
+          "desc_zh": "允许你建立与附近的定居点进行贸易的贸易路线。"
+        }
+      ]
+    },
+    "Dim Square Level 02": {
+      "id": "Dim Square Level 02",
+      "structure_id": "0_Square",
+      "structure_zh": "昏暗广场",
+      "structure_en": "Dim Square",
+      "level_index": 2,
+      "required_level": 5,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 24,
+        "Artifacts": 3
+      },
+      "rewards": [
+        {
+          "type": "TraderInterval",
+          "id": "Meta Reward Trader Arrival",
+          "zh": "商人更快到达",
+          "en": "Quicker Trader Arrival",
+          "desc_zh": "商人到达速度永久性 +3%。"
+        },
+        {
+          "type": "CaravanGood",
+          "id": "Meta Reward Guaranteed Planks",
+          "zh": "所有商队开局固定携带 木板 ×7",
+          "en": "Starting Resources: {0}",
+          "desc_zh": "你每创立一个定居点时都可获得额外资源：{2} {0}。"
+        }
+      ]
+    },
+    "Dim Square Level 03": {
+      "id": "Dim Square Level 03",
+      "structure_id": "0_Square",
+      "structure_zh": "昏暗广场",
+      "structure_en": "Dim Square",
+      "level_index": 3,
+      "required_level": 6,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 30
+      },
+      "rewards": [
+        {
+          "type": "TraderInterval",
+          "id": "Meta Reward Trader Arrival",
+          "zh": "商人更快到达",
+          "en": "Quicker Trader Arrival",
+          "desc_zh": "商人到达速度永久性 +3%。"
+        },
+        {
+          "type": "TraderMerchAmount",
+          "id": "Meta Reward Trader Merch",
+          "zh": "额外商品",
+          "en": "Extra Merchandise",
+          "desc_zh": "所有商人出售的基石或蓝图数量将 +1。"
+        }
+      ]
+    },
+    "Dim Square Level 04": {
+      "id": "Dim Square Level 04",
+      "structure_id": "0_Square",
+      "structure_zh": "昏暗广场",
+      "structure_en": "Dim Square",
+      "level_index": 4,
+      "required_level": 7,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 36,
+        "Artifacts": 6
+      },
+      "rewards": [
+        {
+          "type": "TraderInterval",
+          "id": "Meta Reward Trader Arrival",
+          "zh": "商人更快到达",
+          "en": "Quicker Trader Arrival",
+          "desc_zh": "商人到达速度永久性 +3%。"
+        },
+        {
+          "type": "TraderMerchandisePriceReduction",
+          "id": "Meta Reward Trader Perk Discount",
+          "zh": "特殊折扣",
+          "en": "Special Discount",
+          "desc_zh": "商人所售辅助技能和蓝图永久性打九折。"
+        }
+      ]
+    },
+    "Dim Square Level 05": {
+      "id": "Dim Square Level 05",
+      "structure_id": "0_Square",
+      "structure_zh": "昏暗广场",
+      "structure_en": "Dim Square",
+      "level_index": 5,
+      "required_level": 9,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 60,
+        "Artifacts": 12
+      },
+      "rewards": [
+        {
+          "type": "TraderInterval",
+          "id": "Meta Reward Trader Arrival",
+          "zh": "商人更快到达",
+          "en": "Quicker Trader Arrival",
+          "desc_zh": "商人到达速度永久性 +3%。"
+        },
+        {
+          "type": "TradeRoutesLimit",
+          "id": "Meta Reward Trade Routes Limit",
+          "zh": "更多贸易路线",
+          "en": "More Trade Routes",
+          "desc_zh": "同时能够激活的贸易路线上限永久性 +1。"
+        }
+      ]
+    },
+    "Dim Square Level 06": {
+      "id": "Dim Square Level 06",
+      "structure_id": "0_Square",
+      "structure_zh": "昏暗广场",
+      "structure_en": "Dim Square",
+      "level_index": 6,
+      "required_level": 10,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 60,
+        "Artifacts": 12
+      },
+      "rewards": [
+        {
+          "type": "TraderInterval",
+          "id": "Meta Reward Trader Arrival",
+          "zh": "商人更快到达",
+          "en": "Quicker Trader Arrival",
+          "desc_zh": "商人到达速度永久性 +3%。"
+        },
+        {
+          "type": "TraderMerchandisePriceReduction",
+          "id": "Meta Reward Trader Perk Discount",
+          "zh": "特殊折扣",
+          "en": "Special Discount",
+          "desc_zh": "商人所售辅助技能和蓝图永久性打九折。"
+        }
+      ]
+    },
+    "Dim Square Level 07": {
+      "id": "Dim Square Level 07",
+      "structure_id": "0_Square",
+      "structure_zh": "昏暗广场",
+      "structure_en": "Dim Square",
+      "level_index": 7,
+      "required_level": 11,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 72,
+        "Machinery": 12,
+        "Artifacts": 12
+      },
+      "rewards": [
+        {
+          "type": "TraderInterval",
+          "id": "Meta Reward Trader Arrival",
+          "zh": "商人更快到达",
+          "en": "Quicker Trader Arrival",
+          "desc_zh": "商人到达速度永久性 +3%。"
+        },
+        {
+          "type": "RevealEffect",
+          "id": "Meta Reward Passive Beavers",
+          "zh": "初始能力 - 海狸",
+          "en": "Starting Ability: Beavers",
+          "desc_zh": "解锁该物种的初始能力：{0}\n\n{1}。在某个物种加入到你的城镇之后，初始能力会立即生效。"
+        }
+      ]
+    },
+    "Dim Square Level 08": {
+      "id": "Dim Square Level 08",
+      "structure_id": "0_Square",
+      "structure_zh": "昏暗广场",
+      "structure_en": "Dim Square",
+      "level_index": 8,
+      "required_level": 13,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 96,
+        "Machinery": 18
+      },
+      "rewards": [
+        {
+          "type": "TraderInterval",
+          "id": "Meta Reward Trader Arrival",
+          "zh": "商人更快到达",
+          "en": "Quicker Trader Arrival",
+          "desc_zh": "商人到达速度永久性 +3%。"
+        },
+        {
+          "type": "EmbarkGood",
+          "id": "Meta Reward Embark Goods Amber",
+          "zh": "解锁出发携带：琥珀",
+          "en": "Embarkation Bonus: {0}",
+          "desc_zh": "你获得了一项新的起步奖励，可在开始建造定居点时选择：{0}"
+        }
+      ]
+    },
+    "Dim Square Level 09": {
+      "id": "Dim Square Level 09",
+      "structure_id": "0_Square",
+      "structure_zh": "昏暗广场",
+      "structure_en": "Dim Square",
+      "level_index": 9,
+      "required_level": 14,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 108,
+        "Artifacts": 24
+      },
+      "rewards": [
+        {
+          "type": "TraderInterval",
+          "id": "Meta Reward Trader Arrival",
+          "zh": "商人更快到达",
+          "en": "Quicker Trader Arrival",
+          "desc_zh": "商人到达速度永久性 +3%。"
+        },
+        {
+          "type": "EmbarkGood",
+          "id": "Meta Reward Embark Goods Provisions",
+          "zh": "解锁出发携带：补给品",
+          "en": "Embarkation Bonus: {0}",
+          "desc_zh": "你获得了一项新的起步奖励，可在开始建造定居点时选择：{0}"
+        }
+      ]
+    },
+    "Dim Square Level 10": {
+      "id": "Dim Square Level 10",
+      "structure_id": "0_Square",
+      "structure_zh": "昏暗广场",
+      "structure_en": "Dim Square",
+      "level_index": 10,
+      "required_level": 16,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 132
+      },
+      "rewards": [
+        {
+          "type": "TraderInterval",
+          "id": "Meta Reward Trader Arrival",
+          "zh": "商人更快到达",
+          "en": "Quicker Trader Arrival",
+          "desc_zh": "商人到达速度永久性 +3%。"
+        },
+        {
+          "type": "TraderMerchAmount",
+          "id": "Meta Reward Trader Merch",
+          "zh": "额外商品",
+          "en": "Extra Merchandise",
+          "desc_zh": "所有商人出售的基石或蓝图数量将 +1。"
+        }
+      ]
+    },
+    "Dim Square Level 11": {
+      "id": "Dim Square Level 11",
+      "structure_id": "0_Square",
+      "structure_zh": "昏暗广场",
+      "structure_en": "Dim Square",
+      "level_index": 11,
+      "required_level": 18,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 156,
+        "Machinery": 40
+      },
+      "rewards": [
+        {
+          "type": "TraderInterval",
+          "id": "Meta Reward Trader Arrival",
+          "zh": "商人更快到达",
+          "en": "Quicker Trader Arrival",
+          "desc_zh": "商人到达速度永久性 +3%。"
+        },
+        {
+          "type": "HouseUpgradesUnlock",
+          "id": "House Upgrades Unlock - Beavers",
+          "zh": "房屋升级 - 海狸",
+          "en": "House Upgrades: Beavers",
+          "desc_zh": "解锁升级海狸屋的能力。"
+        }
+      ]
+    },
+    "Dim Square Level 12": {
+      "id": "Dim Square Level 12",
+      "structure_id": "0_Square",
+      "structure_zh": "昏暗广场",
+      "structure_en": "Dim Square",
+      "level_index": 12,
+      "required_level": 19,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 168,
+        "Artifacts": 40
+      },
+      "rewards": [
+        {
+          "type": "TraderInterval",
+          "id": "Meta Reward Trader Arrival",
+          "zh": "商人更快到达",
+          "en": "Quicker Trader Arrival",
+          "desc_zh": "商人到达速度永久性 +3%。"
+        },
+        {
+          "type": "TraderMerchandisePriceReduction",
+          "id": "Meta Reward Trader Perk Discount",
+          "zh": "特殊折扣",
+          "en": "Special Discount",
+          "desc_zh": "商人所售辅助技能和蓝图永久性打九折。"
+        }
+      ]
+    },
+    "Dim Square Level 13": {
+      "id": "Dim Square Level 13",
+      "structure_id": "0_Square",
+      "structure_zh": "昏暗广场",
+      "structure_en": "Dim Square",
+      "level_index": 13,
+      "required_level": 20,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 180,
+        "Artifacts": 40,
+        "Machinery": 40
+      },
+      "rewards": [
+        {
+          "type": "TraderInterval",
+          "id": "Meta Reward Trader Arrival",
+          "zh": "商人更快到达",
+          "en": "Quicker Trader Arrival",
+          "desc_zh": "商人到达速度永久性 +3%。"
+        },
+        {
+          "type": "TradersDiscounts",
+          "id": "Meta Reward Trader Merch Sale Unlock",
+          "zh": "特殊优惠",
+          "en": "Special Offers",
+          "desc_zh": "商人会以半价出售一个随机辅助技能或蓝图。"
+        }
+      ]
+    },
+    "Brass Forge Level 01": {
+      "id": "Brass Forge Level 01",
+      "structure_id": "1_Forge",
+      "structure_zh": "黄铜锻造厂",
+      "structure_en": "Brass Forge",
+      "level_index": 1,
+      "required_level": 4,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 18
+      },
+      "rewards": [
+        {
+          "type": "GlobalProductionSpeed",
+          "id": "Meta Reward Prod Speed",
+          "zh": "生产速度加快",
+          "en": "Production Speed Increase",
+          "desc_zh": "定居点的全部生产速度永久性 +2%。"
+        },
+        {
+          "type": "EmbarkEffect",
+          "id": "Meta Reward Embark Villagers",
+          "zh": "解锁出发携带：额外村民 +3",
+          "en": "Embarkation Bonus: {0}",
+          "desc_zh": "你获得了一项新的起步奖励，可在开始建造定居点时选择：{0}"
+        }
+      ]
+    },
+    "Brass Forge Level 02": {
+      "id": "Brass Forge Level 02",
+      "structure_id": "1_Forge",
+      "structure_zh": "黄铜锻造厂",
+      "structure_en": "Brass Forge",
+      "level_index": 2,
+      "required_level": 5,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 24,
+        "Artifacts": 3
+      },
+      "rewards": [
+        {
+          "type": "GlobalProductionSpeed",
+          "id": "Meta Reward Prod Speed",
+          "zh": "生产速度加快",
+          "en": "Production Speed Increase",
+          "desc_zh": "定居点的全部生产速度永久性 +2%。"
+        },
+        {
+          "type": "HubTier",
+          "id": "Meta Reward Hub Tier 1",
+          "zh": "火塘升级——社区",
+          "en": "Hearth Upgrade - Neighborhood",
+          "desc_zh": "你可以将你的火塘升级为社区等级。"
+        }
+      ]
+    },
+    "Brass Forge Level 03": {
+      "id": "Brass Forge Level 03",
+      "structure_id": "1_Forge",
+      "structure_zh": "黄铜锻造厂",
+      "structure_en": "Brass Forge",
+      "level_index": 3,
+      "required_level": 6,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 30
+      },
+      "rewards": [
+        {
+          "type": "GlobalProductionSpeed",
+          "id": "Meta Reward Prod Speed",
+          "zh": "生产速度加快",
+          "en": "Production Speed Increase",
+          "desc_zh": "定居点的全部生产速度永久性 +2%。"
+        },
+        {
+          "type": "MineUpgradesUnlock",
+          "id": "Meta Reward Mine Upgrade Unlock",
+          "zh": "矿井升级",
+          "en": "Mine Upgrades",
+          "desc_zh": "解锁升级矿井和进入深层矿脉的能力。"
+        }
+      ]
+    },
+    "Brass Forge Level 04": {
+      "id": "Brass Forge Level 04",
+      "structure_id": "1_Forge",
+      "structure_zh": "黄铜锻造厂",
+      "structure_en": "Brass Forge",
+      "level_index": 4,
+      "required_level": 7,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 36,
+        "Machinery": 6
+      },
+      "rewards": [
+        {
+          "type": "GlobalProductionSpeed",
+          "id": "Meta Reward Prod Speed",
+          "zh": "生产速度加快",
+          "en": "Production Speed Increase",
+          "desc_zh": "定居点的全部生产速度永久性 +2%。"
+        },
+        {
+          "type": "HubTier",
+          "id": "Meta Reward Hub Tier 2",
+          "zh": "火塘升级——行政区",
+          "en": "Hearth Upgrade - District",
+          "desc_zh": "你可以将火塘升级为行政区等级。"
+        }
+      ]
+    },
+    "Brass Forge Level 05": {
+      "id": "Brass Forge Level 05",
+      "structure_id": "1_Forge",
+      "structure_zh": "黄铜锻造厂",
+      "structure_en": "Brass Forge",
+      "level_index": 5,
+      "required_level": 9,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 60,
+        "Machinery": 12,
+        "Artifacts": 12
+      },
+      "rewards": [
+        {
+          "type": "GlobalProductionSpeed",
+          "id": "Meta Reward Prod Speed",
+          "zh": "生产速度加快",
+          "en": "Production Speed Increase",
+          "desc_zh": "定居点的全部生产速度永久性 +2%。"
+        },
+        {
+          "type": "EmbarkGood",
+          "id": "Meta Reward Embark Goods Planks",
+          "zh": "解锁出发携带：木板",
+          "en": "Embarkation Bonus: {0}",
+          "desc_zh": "你获得了一项新的起步奖励，可在开始建造定居点时选择：{0}"
+        },
+        {
+          "type": "EmbarkGood",
+          "id": "Meta Reward Embark Goods Bricks",
+          "zh": "解锁出发携带：砖块",
+          "en": "Embarkation Bonus: {0}",
+          "desc_zh": "你获得了一项新的起步奖励，可在开始建造定居点时选择：{0}"
+        },
+        {
+          "type": "EmbarkGood",
+          "id": "Meta Reward Embark Goods Fabric",
+          "zh": "解锁出发携带：布料",
+          "en": "Embarkation Bonus: {0}",
+          "desc_zh": "你获得了一项新的起步奖励，可在开始建造定居点时选择：{0}"
+        }
+      ]
+    },
+    "Brass Forge Level 06": {
+      "id": "Brass Forge Level 06",
+      "structure_id": "1_Forge",
+      "structure_zh": "黄铜锻造厂",
+      "structure_en": "Brass Forge",
+      "level_index": 6,
+      "required_level": 11,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 72,
+        "Artifacts": 12
+      },
+      "rewards": [
+        {
+          "type": "GlobalProductionSpeed",
+          "id": "Meta Reward Prod Speed",
+          "zh": "生产速度加快",
+          "en": "Production Speed Increase",
+          "desc_zh": "定居点的全部生产速度永久性 +2%。"
+        },
+        {
+          "type": "FactionsActivation",
+          "id": "Meta Reward Faction Orange",
+          "zh": "解锁黄铜指令贸易路线",
+          "en": "Meta Reward Faction Orange",
+          "desc_zh": "你可以在火山城与“黄铜指令”的代表们创建贸易路线。"
+        }
+      ]
+    },
+    "Brass Forge Level 07": {
+      "id": "Brass Forge Level 07",
+      "structure_id": "1_Forge",
+      "structure_zh": "黄铜锻造厂",
+      "structure_en": "Brass Forge",
+      "level_index": 7,
+      "required_level": 12,
+      "dlc": 1,
+      "price": {
+        "Food Stockpiles": 84
+      },
+      "rewards": [
+        {
+          "type": "GlobalProductionSpeed",
+          "id": "Meta Reward Prod Speed",
+          "zh": "生产速度加快",
+          "en": "Production Speed Increase",
+          "desc_zh": "定居点的全部生产速度永久性 +2%。"
+        },
+        {
+          "type": "RevealEffect",
+          "id": "Meta Reward Passive Frogs",
+          "zh": "初始能力 - 蛙族",
+          "en": "Starting Ability: Frogs",
+          "desc_zh": "解锁该物种的初始能力：{0}\n\n{1}。在某个物种加入到你的城镇之后，初始能力会立即生效。"
+        }
+      ]
+    },
+    "Brass Forge Level 08": {
+      "id": "Brass Forge Level 08",
+      "structure_id": "1_Forge",
+      "structure_zh": "黄铜锻造厂",
+      "structure_en": "Brass Forge",
+      "level_index": 8,
+      "required_level": 13,
+      "dlc": 1,
+      "price": {
+        "Food Stockpiles": 96
+      },
+      "rewards": [
+        {
+          "type": "GlobalProductionSpeed",
+          "id": "Meta Reward Prod Speed",
+          "zh": "生产速度加快",
+          "en": "Production Speed Increase",
+          "desc_zh": "定居点的全部生产速度永久性 +2%。"
+        },
+        {
+          "type": "HouseUpgradesUnlock",
+          "id": "House Upgrades Unlock - Frogs",
+          "zh": "房屋升级：蛙族",
+          "en": "House Upgrades: Frogs",
+          "desc_zh": "解锁升级蛙族屋的能力。"
+        }
+      ]
+    },
+    "Brass Forge Level 09": {
+      "id": "Brass Forge Level 09",
+      "structure_id": "1_Forge",
+      "structure_zh": "黄铜锻造厂",
+      "structure_en": "Brass Forge",
+      "level_index": 9,
+      "required_level": 14,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 108
+      },
+      "rewards": [
+        {
+          "type": "GlobalProductionSpeed",
+          "id": "Meta Reward Prod Speed",
+          "zh": "生产速度加快",
+          "en": "Production Speed Increase",
+          "desc_zh": "定居点的全部生产速度永久性 +2%。"
+        },
+        {
+          "type": "EmbarkGood",
+          "id": "Meta Reward Embark Goods Parts",
+          "zh": "解锁出发携带：零件",
+          "en": "Embarkation Bonus: {0}",
+          "desc_zh": "你获得了一项新的起步奖励，可在开始建造定居点时选择：{0}"
+        }
+      ]
+    },
+    "Brass Forge Level 10": {
+      "id": "Brass Forge Level 10",
+      "structure_id": "1_Forge",
+      "structure_zh": "黄铜锻造厂",
+      "structure_en": "Brass Forge",
+      "level_index": 10,
+      "required_level": 15,
+      "dlc": 2,
+      "price": {
+        "Food Stockpiles": 120,
+        "Machinery": 30
+      },
+      "rewards": [
+        {
+          "type": "GlobalProductionSpeed",
+          "id": "Meta Reward Prod Speed",
+          "zh": "生产速度加快",
+          "en": "Production Speed Increase",
+          "desc_zh": "定居点的全部生产速度永久性 +2%。"
+        },
+        {
+          "type": "RevealEffect",
+          "id": "Meta Reward Passive Bats",
+          "zh": "初始能力 - 蝙蝠",
+          "en": "Starting Ability: Bats",
+          "desc_zh": "解锁该物种的初始能力：{0}\n\n{1}。在某个物种加入到你的城镇之后，初始能力会立即生效。"
+        }
+      ]
+    },
+    "Brass Forge Level 11": {
+      "id": "Brass Forge Level 11",
+      "structure_id": "1_Forge",
+      "structure_zh": "黄铜锻造厂",
+      "structure_en": "Brass Forge",
+      "level_index": 11,
+      "required_level": 17,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 144,
+        "Artifacts": 40
+      },
+      "rewards": [
+        {
+          "type": "GlobalProductionSpeed",
+          "id": "Meta Reward Prod Speed",
+          "zh": "生产速度加快",
+          "en": "Production Speed Increase",
+          "desc_zh": "定居点的全部生产速度永久性 +2%。"
+        },
+        {
+          "type": "GlobalBuildingStorage",
+          "id": "Meta Reward Building Storage",
+          "zh": "更大的仓库",
+          "en": "Larger Storage",
+          "desc_zh": "定居点所有建筑的仓库容量永久性 +2。"
+        }
+      ]
+    },
+    "Brass Forge Level 12": {
+      "id": "Brass Forge Level 12",
+      "structure_id": "1_Forge",
+      "structure_zh": "黄铜锻造厂",
+      "structure_en": "Brass Forge",
+      "level_index": 12,
+      "required_level": 18,
+      "dlc": 2,
+      "price": {
+        "Food Stockpiles": 156,
+        "Artifacts": 40
+      },
+      "rewards": [
+        {
+          "type": "GlobalProductionSpeed",
+          "id": "Meta Reward Prod Speed",
+          "zh": "生产速度加快",
+          "en": "Production Speed Increase",
+          "desc_zh": "定居点的全部生产速度永久性 +2%。"
+        },
+        {
+          "type": "HouseUpgradesUnlock",
+          "id": "House Upgrades Unlock - Bats",
+          "zh": "房屋升级 - 蝙蝠",
+          "en": "House Upgrades: Bats",
+          "desc_zh": "解锁升级蝙蝠屋的能力。"
+        }
+      ]
+    },
+    "Brass Forge Level 13": {
+      "id": "Brass Forge Level 13",
+      "structure_id": "1_Forge",
+      "structure_zh": "黄铜锻造厂",
+      "structure_en": "Brass Forge",
+      "level_index": 13,
+      "required_level": 19,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 168,
+        "Machinery": 40
+      },
+      "rewards": [
+        {
+          "type": "GlobalProductionSpeed",
+          "id": "Meta Reward Prod Speed",
+          "zh": "生产速度加快",
+          "en": "Production Speed Increase",
+          "desc_zh": "定居点的全部生产速度永久性 +2%。"
+        },
+        {
+          "type": "GlobalCapacity",
+          "id": "Meta Reward Global Capacity",
+          "zh": "工人能力提升",
+          "en": "Worker Capacity Increase",
+          "desc_zh": "你定居点的所有工人的运载能力永久性 +1 。"
+        }
+      ]
+    },
+    "Brass Forge Level 14": {
+      "id": "Brass Forge Level 14",
+      "structure_id": "1_Forge",
+      "structure_zh": "黄铜锻造厂",
+      "structure_en": "Brass Forge",
+      "level_index": 14,
+      "required_level": 20,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 180,
+        "Artifacts": 50
+      },
+      "rewards": [
+        {
+          "type": "GlobalProductionSpeed",
+          "id": "Meta Reward Prod Speed",
+          "zh": "生产速度加快",
+          "en": "Production Speed Increase",
+          "desc_zh": "定居点的全部生产速度永久性 +2%。"
+        },
+        {
+          "type": "GlobalBuildingStorage",
+          "id": "Meta Reward Building Storage",
+          "zh": "更大的仓库",
+          "en": "Larger Storage",
+          "desc_zh": "定居点所有建筑的仓库容量永久性 +2。"
+        }
+      ]
+    },
+    "Pioneers Gate Level 01": {
+      "id": "Pioneers Gate Level 01",
+      "structure_id": "2_Pionieer",
+      "structure_zh": "先驱者之门",
+      "structure_en": "Pioneers' Gate",
+      "level_index": 1,
+      "required_level": 3,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 12
+      },
+      "rewards": [
+        {
+          "type": "VillagersSpeed",
+          "id": "Meta Reward Villager Speed",
+          "zh": "村民速度加快",
+          "en": "Villager Speed Increase",
+          "desc_zh": "定居点内的每位村民的步行速度永久性增加 +2%。"
+        },
+        {
+          "type": "PreparationPoints",
+          "id": "Meta Reward Embark Point",
+          "zh": "起步点数",
+          "en": "Embarkation Points",
+          "desc_zh": "你获得的起步点数 +{0}，可在开始建造新定居点时用于购买资源和奖励。"
+        }
+      ]
+    },
+    "Pioneers Gate Level 02": {
+      "id": "Pioneers Gate Level 02",
+      "structure_id": "2_Pionieer",
+      "structure_zh": "先驱者之门",
+      "structure_en": "Pioneers' Gate",
+      "level_index": 2,
+      "required_level": 5,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 24
+      },
+      "rewards": [
+        {
+          "type": "VillagersSpeed",
+          "id": "Meta Reward Villager Speed",
+          "zh": "村民速度加快",
+          "en": "Villager Speed Increase",
+          "desc_zh": "定居点内的每位村民的步行速度永久性增加 +2%。"
+        },
+        {
+          "type": "PreparationPoints",
+          "id": "Meta Reward Embark Point",
+          "zh": "起步点数",
+          "en": "Embarkation Points",
+          "desc_zh": "你获得的起步点数 +{0}，可在开始建造新定居点时用于购买资源和奖励。"
+        }
+      ]
+    },
+    "Pioneers Gate Level 03": {
+      "id": "Pioneers Gate Level 03",
+      "structure_id": "2_Pionieer",
+      "structure_zh": "先驱者之门",
+      "structure_en": "Pioneers' Gate",
+      "level_index": 3,
+      "required_level": 7,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 36,
+        "Artifacts": 6
+      },
+      "rewards": [
+        {
+          "type": "VillagersSpeed",
+          "id": "Meta Reward Villager Speed",
+          "zh": "村民速度加快",
+          "en": "Villager Speed Increase",
+          "desc_zh": "定居点内的每位村民的步行速度永久性增加 +2%。"
+        },
+        {
+          "type": "PreparationPoints",
+          "id": "Meta Reward Embark Point",
+          "zh": "起步点数",
+          "en": "Embarkation Points",
+          "desc_zh": "你获得的起步点数 +{0}，可在开始建造新定居点时用于购买资源和奖励。"
+        }
+      ]
+    },
+    "Pioneers Gate Level 04": {
+      "id": "Pioneers Gate Level 04",
+      "structure_id": "2_Pionieer",
+      "structure_zh": "先驱者之门",
+      "structure_en": "Pioneers' Gate",
+      "level_index": 4,
+      "required_level": 8,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 48,
+        "Artifacts": 12
+      },
+      "rewards": [
+        {
+          "type": "VillagersSpeed",
+          "id": "Meta Reward Villager Speed",
+          "zh": "村民速度加快",
+          "en": "Villager Speed Increase",
+          "desc_zh": "定居点内的每位村民的步行速度永久性增加 +2%。"
+        },
+        {
+          "type": "CaravanSlot",
+          "id": "Meta Reward Caravan Slot",
+          "zh": "额外商队选择",
+          "en": "Additional Caravan Choice",
+          "desc_zh": "开始新游戏时有额外一个商队选项。"
+        }
+      ]
+    },
+    "Pioneers Gate Level 05": {
+      "id": "Pioneers Gate Level 05",
+      "structure_id": "2_Pionieer",
+      "structure_zh": "先驱者之门",
+      "structure_en": "Pioneers' Gate",
+      "level_index": 5,
+      "required_level": 9,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 60,
+        "Machinery": 12
+      },
+      "rewards": [
+        {
+          "type": "VillagersSpeed",
+          "id": "Meta Reward Villager Speed",
+          "zh": "村民速度加快",
+          "en": "Villager Speed Increase",
+          "desc_zh": "定居点内的每位村民的步行速度永久性增加 +2%。"
+        },
+        {
+          "type": "PreparationPoints",
+          "id": "Meta Reward Embark Point",
+          "zh": "起步点数",
+          "en": "Embarkation Points",
+          "desc_zh": "你获得的起步点数 +{0}，可在开始建造新定居点时用于购买资源和奖励。"
+        }
+      ]
+    },
+    "Pioneers Gate Level 06": {
+      "id": "Pioneers Gate Level 06",
+      "structure_id": "2_Pionieer",
+      "structure_zh": "先驱者之门",
+      "structure_en": "Pioneers' Gate",
+      "level_index": 6,
+      "required_level": 11,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 72
+      },
+      "rewards": [
+        {
+          "type": "VillagersSpeed",
+          "id": "Meta Reward Villager Speed",
+          "zh": "村民速度加快",
+          "en": "Villager Speed Increase",
+          "desc_zh": "定居点内的每位村民的步行速度永久性增加 +2%。"
+        },
+        {
+          "type": "PreparationPoints",
+          "id": "Meta Reward Embark Point",
+          "zh": "起步点数",
+          "en": "Embarkation Points",
+          "desc_zh": "你获得的起步点数 +{0}，可在开始建造新定居点时用于购买资源和奖励。"
+        }
+      ]
+    },
+    "Pioneers Gate Level 07": {
+      "id": "Pioneers Gate Level 07",
+      "structure_id": "2_Pionieer",
+      "structure_zh": "先驱者之门",
+      "structure_en": "Pioneers' Gate",
+      "level_index": 7,
+      "required_level": 12,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 84,
+        "Machinery": 12,
+        "Artifacts": 12
+      },
+      "rewards": [
+        {
+          "type": "VillagersSpeed",
+          "id": "Meta Reward Villager Speed",
+          "zh": "村民速度加快",
+          "en": "Villager Speed Increase",
+          "desc_zh": "定居点内的每位村民的步行速度永久性增加 +2%。"
+        },
+        {
+          "type": "RevealEffect",
+          "id": "Meta Reward Passive Foxes",
+          "zh": "初始能力 - 狐狸",
+          "en": "Starting Ability: Foxes",
+          "desc_zh": "解锁该物种的初始能力：{0}\n\n{1}。在某个物种加入到你的城镇之后，初始能力会立即生效。"
+        }
+      ]
+    },
+    "Pioneers Gate Level 08": {
+      "id": "Pioneers Gate Level 08",
+      "structure_id": "2_Pionieer",
+      "structure_zh": "先驱者之门",
+      "structure_en": "Pioneers' Gate",
+      "level_index": 8,
+      "required_level": 14,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 108,
+        "Artifacts": 24
+      },
+      "rewards": [
+        {
+          "type": "VillagersSpeed",
+          "id": "Meta Reward Villager Speed",
+          "zh": "村民速度加快",
+          "en": "Villager Speed Increase",
+          "desc_zh": "定居点内的每位村民的步行速度永久性增加 +2%。"
+        },
+        {
+          "type": "EmbarkGoodsAmount",
+          "id": "Meta Reward Caravan Goods",
+          "zh": "货品充足的商队",
+          "en": "Stocked Caravans",
+          "desc_zh": "初始商队和初始加成的资源增加 20%。"
+        }
+      ]
+    },
+    "Pioneers Gate Level 09": {
+      "id": "Pioneers Gate Level 09",
+      "structure_id": "2_Pionieer",
+      "structure_zh": "先驱者之门",
+      "structure_en": "Pioneers' Gate",
+      "level_index": 9,
+      "required_level": 15,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 120
+      },
+      "rewards": [
+        {
+          "type": "VillagersSpeed",
+          "id": "Meta Reward Villager Speed",
+          "zh": "村民速度加快",
+          "en": "Villager Speed Increase",
+          "desc_zh": "定居点内的每位村民的步行速度永久性增加 +2%。"
+        },
+        {
+          "type": "PreparationPoints",
+          "id": "Meta Reward Embark Point",
+          "zh": "起步点数",
+          "en": "Embarkation Points",
+          "desc_zh": "你获得的起步点数 +{0}，可在开始建造新定居点时用于购买资源和奖励。"
+        }
+      ]
+    },
+    "Pioneers Gate Level 10": {
+      "id": "Pioneers Gate Level 10",
+      "structure_id": "2_Pionieer",
+      "structure_zh": "先驱者之门",
+      "structure_en": "Pioneers' Gate",
+      "level_index": 10,
+      "required_level": 16,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 132
+      },
+      "rewards": [
+        {
+          "type": "VillagersSpeed",
+          "id": "Meta Reward Villager Speed",
+          "zh": "村民速度加快",
+          "en": "Villager Speed Increase",
+          "desc_zh": "定居点内的每位村民的步行速度永久性增加 +2%。"
+        },
+        {
+          "type": "PreparationPoints",
+          "id": "Meta Reward Embark Point",
+          "zh": "起步点数",
+          "en": "Embarkation Points",
+          "desc_zh": "你获得的起步点数 +{0}，可在开始建造新定居点时用于购买资源和奖励。"
+        }
+      ]
+    },
+    "Pioneers Gate Level 11": {
+      "id": "Pioneers Gate Level 11",
+      "structure_id": "2_Pionieer",
+      "structure_zh": "先驱者之门",
+      "structure_en": "Pioneers' Gate",
+      "level_index": 11,
+      "required_level": 17,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 144,
+        "Machinery": 40
+      },
+      "rewards": [
+        {
+          "type": "VillagersSpeed",
+          "id": "Meta Reward Villager Speed",
+          "zh": "村民速度加快",
+          "en": "Villager Speed Increase",
+          "desc_zh": "定居点内的每位村民的步行速度永久性增加 +2%。"
+        },
+        {
+          "type": "HouseUpgradesUnlock",
+          "id": "House Upgrades Unlock - Foxes",
+          "zh": "房屋升级 - 狐狸",
+          "en": "House Upgrades: Foxes",
+          "desc_zh": "解锁升级狐狸屋的能力。"
+        }
+      ]
+    },
+    "Pioneers Gate Level 12": {
+      "id": "Pioneers Gate Level 12",
+      "structure_id": "2_Pionieer",
+      "structure_zh": "先驱者之门",
+      "structure_en": "Pioneers' Gate",
+      "level_index": 12,
+      "required_level": 19,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 168
+      },
+      "rewards": [
+        {
+          "type": "VillagersSpeed",
+          "id": "Meta Reward Villager Speed",
+          "zh": "村民速度加快",
+          "en": "Villager Speed Increase",
+          "desc_zh": "定居点内的每位村民的步行速度永久性增加 +2%。"
+        },
+        {
+          "type": "EmbarkGoodsAmount",
+          "id": "Meta Reward Caravan Goods",
+          "zh": "货品充足的商队",
+          "en": "Stocked Caravans",
+          "desc_zh": "初始商队和初始加成的资源增加 20%。"
+        }
+      ]
+    },
+    "Obsidian Archives Level 01": {
+      "id": "Obsidian Archives Level 01",
+      "structure_id": "3_Archives",
+      "structure_zh": "黑曜石档案",
+      "structure_en": "Obsidian Archive",
+      "level_index": 1,
+      "required_level": 1,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 10
+      },
+      "rewards": [
+        {
+          "type": "ReputationPenaltyRate",
+          "id": "Meta Reward Impatience",
+          "zh": "女王的耐心",
+          "en": "Queen's Patience",
+          "desc_zh": "女王急躁值的上升速度永久性 -2%。"
+        },
+        {
+          "type": "GoalsUnlock",
+          "id": "Meta Reward Goals Unlock",
+          "zh": "黑曜石档案",
+          "en": "Obsidian Archive",
+          "desc_zh": "一个保存伟大总督档案的地方。解锁功绩。"
+        }
+      ]
+    },
+    "Obsidian Archives Level 02": {
+      "id": "Obsidian Archives Level 02",
+      "structure_id": "3_Archives",
+      "structure_zh": "黑曜石档案",
+      "structure_en": "Obsidian Archive",
+      "level_index": 2,
+      "required_level": 2,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 10
+      },
+      "rewards": [
+        {
+          "type": "ReputationPenaltyRate",
+          "id": "Meta Reward Impatience",
+          "zh": "女王的耐心",
+          "en": "Queen's Patience",
+          "desc_zh": "女王急躁值的上升速度永久性 -2%。"
+        },
+        {
+          "type": "ConsumptionControl",
+          "id": "Consumption Control Activation",
+          "zh": "消费控制",
+          "en": "Consumption Control",
+          "desc_zh": "对定居点的消费（以及由谁消费）启用高级控制。"
+        }
+      ]
+    },
+    "Obsidian Archives Level 03": {
+      "id": "Obsidian Archives Level 03",
+      "structure_id": "3_Archives",
+      "structure_zh": "黑曜石档案",
+      "structure_en": "Obsidian Archive",
+      "level_index": 3,
+      "required_level": 3,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 12
+      },
+      "rewards": [
+        {
+          "type": "ReputationPenaltyRate",
+          "id": "Meta Reward Impatience",
+          "zh": "女王的耐心",
+          "en": "Queen's Patience",
+          "desc_zh": "女王急躁值的上升速度永久性 -2%。"
+        },
+        {
+          "type": "ReputationRewardsReroll",
+          "id": "Meta Reward Reshuffle",
+          "zh": "蓝图重选",
+          "en": "Blueprint Reroll",
+          "desc_zh": "允许你支付琥珀来重选作为声望奖励的蓝图。"
+        }
+      ]
+    },
+    "Obsidian Archives Level 04": {
+      "id": "Obsidian Archives Level 04",
+      "structure_id": "3_Archives",
+      "structure_zh": "黑曜石档案",
+      "structure_en": "Obsidian Archive",
+      "level_index": 4,
+      "required_level": 4,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 18
+      },
+      "rewards": [
+        {
+          "type": "ReputationPenaltyRate",
+          "id": "Meta Reward Impatience",
+          "zh": "女王的耐心",
+          "en": "Queen's Patience",
+          "desc_zh": "女王急躁值的上升速度永久性 -2%。"
+        },
+        {
+          "type": "ReputationRewardPicks",
+          "id": "Meta Reward Reputation Reward Pick",
+          "zh": "额外的蓝图选择",
+          "en": "Additional Blueprint Choice",
+          "desc_zh": "你通过获得声望解锁的蓝图增加一个选项。"
+        }
+      ]
+    },
+    "Obsidian Archives Level 05": {
+      "id": "Obsidian Archives Level 05",
+      "structure_id": "3_Archives",
+      "structure_zh": "黑曜石档案",
+      "structure_en": "Obsidian Archive",
+      "level_index": 5,
+      "required_level": 5,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 24
+      },
+      "rewards": [
+        {
+          "type": "ReputationPenaltyRate",
+          "id": "Meta Reward Impatience",
+          "zh": "女王的耐心",
+          "en": "Queen's Patience",
+          "desc_zh": "女王急躁值的上升速度永久性 -2%。"
+        },
+        {
+          "type": "GracePeriod",
+          "id": "Meta Reward Grace Period",
+          "zh": "最后的抵抗",
+          "en": "Last Stand",
+          "desc_zh": "急躁值达到最高点之后，用于拯救定居点的时间 +30 秒。"
+        }
+      ]
+    },
+    "Obsidian Archives Level 06": {
+      "id": "Obsidian Archives Level 06",
+      "structure_id": "3_Archives",
+      "structure_zh": "黑曜石档案",
+      "structure_en": "Obsidian Archive",
+      "level_index": 6,
+      "required_level": 6,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 30
+      },
+      "rewards": [
+        {
+          "type": "ReputationPenaltyRate",
+          "id": "Meta Reward Impatience",
+          "zh": "女王的耐心",
+          "en": "Queen's Patience",
+          "desc_zh": "女王急躁值的上升速度永久性 -2%。"
+        },
+        {
+          "type": "Rainpunk",
+          "id": "Meta Reward Rainpunk Activation",
+          "zh": "雨朋克发动机",
+          "en": "Rainpunk Engines",
+          "desc_zh": "你可以从森林空地的间歇泉中提取灌能雨水，并用它为生产建筑中的雨发动机供能，从而提高其性能。"
+        },
+        {
+          "type": "CaravanGood",
+          "id": "Meta Reward Guaranteed Pipes",
+          "zh": "所有商队开局固定携带 管道 ×6",
+          "en": "Starting Resources: {0}",
+          "desc_zh": "你每创立一个定居点时都可获得额外资源：{2} {0}。"
+        }
+      ]
+    },
+    "Obsidian Archives Level 07": {
+      "id": "Obsidian Archives Level 07",
+      "structure_id": "3_Archives",
+      "structure_zh": "黑曜石档案",
+      "structure_en": "Obsidian Archive",
+      "level_index": 7,
+      "required_level": 7,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 36
+      },
+      "rewards": [
+        {
+          "type": "ReputationPenaltyRate",
+          "id": "Meta Reward Impatience",
+          "zh": "女王的耐心",
+          "en": "Queen's Patience",
+          "desc_zh": "女王急躁值的上升速度永久性 -2%。"
+        },
+        {
+          "type": "TownsVisionRange",
+          "id": "Meta Reward Town Vision",
+          "zh": "更大的城镇视距",
+          "en": "Increased Town Vision Range",
+          "desc_zh": "世界地图上城镇揭露的范围扩大。你可以在一个循环开始之时看到世界地图的更多部分。"
+        }
+      ]
+    },
+    "Obsidian Archives Level 08": {
+      "id": "Obsidian Archives Level 08",
+      "structure_id": "3_Archives",
+      "structure_zh": "黑曜石档案",
+      "structure_en": "Obsidian Archive",
+      "level_index": 8,
+      "required_level": 8,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 48
+      },
+      "rewards": [
+        {
+          "type": "ReputationPenaltyRate",
+          "id": "Meta Reward Impatience",
+          "zh": "女王的耐心",
+          "en": "Queen's Patience",
+          "desc_zh": "女王急躁值的上升速度永久性 -2%。"
+        },
+        {
+          "type": "CustomGame",
+          "id": "Custom Game Activation",
+          "zh": "Custom Game Activation",
+          "en": "Custom Game Activation",
+          "desc_zh": ""
+        }
+      ]
+    },
+    "Obsidian Archives Level 09": {
+      "id": "Obsidian Archives Level 09",
+      "structure_id": "3_Archives",
+      "structure_zh": "黑曜石档案",
+      "structure_en": "Obsidian Archive",
+      "level_index": 9,
+      "required_level": 9,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 60,
+        "Artifacts": 12
+      },
+      "rewards": [
+        {
+          "type": "ReputationPenaltyRate",
+          "id": "Meta Reward Impatience",
+          "zh": "女王的耐心",
+          "en": "Queen's Patience",
+          "desc_zh": "女王急躁值的上升速度永久性 -2%。"
+        },
+        {
+          "type": "TimedOrders",
+          "id": "Timed Orders Activation",
+          "zh": "限时指令",
+          "en": "Timed Orders",
+          "desc_zh": "解锁一组难以执行、具有时效性但回报丰厚的指令。它们在来自女王特使的一些指令包中随机出现。"
+        }
+      ]
+    },
+    "Obsidian Archives Level 10": {
+      "id": "Obsidian Archives Level 10",
+      "structure_id": "3_Archives",
+      "structure_zh": "黑曜石档案",
+      "structure_en": "Obsidian Archive",
+      "level_index": 10,
+      "required_level": 10,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 60
+      },
+      "rewards": [
+        {
+          "type": "ReputationPenaltyRate",
+          "id": "Meta Reward Impatience",
+          "zh": "女王的耐心",
+          "en": "Queen's Patience",
+          "desc_zh": "女王急躁值的上升速度永久性 -2%。"
+        },
+        {
+          "type": "DailyChallenge",
+          "id": "Meta Reward Daily Challenge",
+          "zh": "解锁每日挑战模式",
+          "en": "Meta Reward Daily Challenge",
+          "desc_zh": ""
+        }
+      ]
+    },
+    "Obsidian Archives Level 11": {
+      "id": "Obsidian Archives Level 11",
+      "structure_id": "3_Archives",
+      "structure_zh": "黑曜石档案",
+      "structure_en": "Obsidian Archive",
+      "level_index": 11,
+      "required_level": 11,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 72,
+        "Machinery": 12
+      },
+      "rewards": [
+        {
+          "type": "ReputationPenaltyRate",
+          "id": "Meta Reward Impatience",
+          "zh": "女王的耐心",
+          "en": "Queen's Patience",
+          "desc_zh": "女王急躁值的上升速度永久性 -2%。"
+        },
+        {
+          "type": "EssentialBuilding",
+          "id": "Meta Reward Essential Field Kitchen",
+          "zh": "永久解锁基础建筑：战地厨房",
+          "en": "Essential Blueprint: {0}",
+          "desc_zh": "为你的重要建筑池增加一幅蓝图：{0}。\n\n{1}"
+        }
+      ]
+    },
+    "Obsidian Archives Level 12": {
+      "id": "Obsidian Archives Level 12",
+      "structure_id": "3_Archives",
+      "structure_zh": "黑曜石档案",
+      "structure_en": "Obsidian Archive",
+      "level_index": 12,
+      "required_level": 12,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 84
+      },
+      "rewards": [
+        {
+          "type": "ReputationPenaltyRate",
+          "id": "Meta Reward Impatience",
+          "zh": "女王的耐心",
+          "en": "Queen's Patience",
+          "desc_zh": "女王急躁值的上升速度永久性 -2%。"
+        },
+        {
+          "type": "BonusEmbarkRange",
+          "id": "Meta Reward Embark Range",
+          "zh": "更大起步范围",
+          "en": "Greater Embarkation Range",
+          "desc_zh": "你可在循环开始时看到世界地图的更多部分，并且你的探索范围扩大一格。"
+        }
+      ]
+    },
+    "Obsidian Archives Level 13": {
+      "id": "Obsidian Archives Level 13",
+      "structure_id": "3_Archives",
+      "structure_zh": "黑曜石档案",
+      "structure_en": "Obsidian Archive",
+      "level_index": 13,
+      "required_level": 13,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 96,
+        "Machinery": 18,
+        "Artifacts": 18
+      },
+      "rewards": [
+        {
+          "type": "ReputationPenaltyRate",
+          "id": "Meta Reward Impatience",
+          "zh": "女王的耐心",
+          "en": "Queen's Patience",
+          "desc_zh": "女王急躁值的上升速度永久性 -2%。"
+        },
+        {
+          "type": "MainStorageHaulers",
+          "id": "Meta Reward Haulers - Main Storage",
+          "zh": "搬运工 - 主仓库",
+          "en": "Haulers - Main Warehouse",
+          "desc_zh": "你可以将村民分配至主仓库，成为专职搬运工。"
+        }
+      ]
+    },
+    "Obsidian Archives Level 14": {
+      "id": "Obsidian Archives Level 14",
+      "structure_id": "3_Archives",
+      "structure_zh": "黑曜石档案",
+      "structure_en": "Obsidian Archive",
+      "level_index": 14,
+      "required_level": 14,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 108
+      },
+      "rewards": [
+        {
+          "type": "ReputationPenaltyRate",
+          "id": "Meta Reward Impatience",
+          "zh": "女王的耐心",
+          "en": "Queen's Patience",
+          "desc_zh": "女王急躁值的上升速度永久性 -2%。"
+        },
+        {
+          "type": "EmbarkEffect",
+          "id": "Meta Reward Embark Blueprint Forager",
+          "zh": "解锁出发携带：采集者营地蓝图",
+          "en": "Embarkation Bonus: {0}",
+          "desc_zh": "你获得了一项新的起步奖励，可在开始建造定居点时选择：{0}"
+        }
+      ]
+    },
+    "Obsidian Archives Level 15": {
+      "id": "Obsidian Archives Level 15",
+      "structure_id": "3_Archives",
+      "structure_zh": "黑曜石档案",
+      "structure_en": "Obsidian Archive",
+      "level_index": 15,
+      "required_level": 15,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 120,
+        "Artifacts": 30
+      },
+      "rewards": [
+        {
+          "type": "ReputationPenaltyRate",
+          "id": "Meta Reward Impatience",
+          "zh": "女王的耐心",
+          "en": "Queen's Patience",
+          "desc_zh": "女王急躁值的上升速度永久性 -2%。"
+        },
+        {
+          "type": "GracePeriod",
+          "id": "Meta Reward Grace Period",
+          "zh": "最后的抵抗",
+          "en": "Last Stand",
+          "desc_zh": "急躁值达到最高点之后，用于拯救定居点的时间 +30 秒。"
+        }
+      ]
+    },
+    "Obsidian Archives Level 16": {
+      "id": "Obsidian Archives Level 16",
+      "structure_id": "3_Archives",
+      "structure_zh": "黑曜石档案",
+      "structure_en": "Obsidian Archive",
+      "level_index": 16,
+      "required_level": 16,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 132,
+        "Machinery": 30,
+        "Artifacts": 30
+      },
+      "rewards": [
+        {
+          "type": "ReputationPenaltyRate",
+          "id": "Meta Reward Impatience",
+          "zh": "女王的耐心",
+          "en": "Queen's Patience",
+          "desc_zh": "女王急躁值的上升速度永久性 -2%。"
+        },
+        {
+          "type": "EmbarkEffect",
+          "id": "Meta Reward Embark Blueprint Trapper",
+          "zh": "解锁出发携带：捕猎者营地蓝图",
+          "en": "Embarkation Bonus: {0}",
+          "desc_zh": "你获得了一项新的起步奖励，可在开始建造定居点时选择：{0}"
+        }
+      ]
+    },
+    "Obsidian Archives Level 17": {
+      "id": "Obsidian Archives Level 17",
+      "structure_id": "3_Archives",
+      "structure_zh": "黑曜石档案",
+      "structure_en": "Obsidian Archive",
+      "level_index": 17,
+      "required_level": 17,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 144,
+        "Machinery": 40
+      },
+      "rewards": [
+        {
+          "type": "ReputationPenaltyRate",
+          "id": "Meta Reward Impatience",
+          "zh": "女王的耐心",
+          "en": "Queen's Patience",
+          "desc_zh": "女王急躁值的上升速度永久性 -2%。"
+        },
+        {
+          "type": "SecondaryStorageHaulers",
+          "id": "Meta Reward Haulers - Secondary Storage",
+          "zh": "搬运工 - 小型仓库",
+          "en": "Haulers - Small Warehouse",
+          "desc_zh": "你可以将村民分配至小型仓库，成为专职搬运工。"
+        }
+      ]
+    },
+    "Obsidian Archives Level 18": {
+      "id": "Obsidian Archives Level 18",
+      "structure_id": "3_Archives",
+      "structure_zh": "黑曜石档案",
+      "structure_en": "Obsidian Archive",
+      "level_index": 18,
+      "required_level": 18,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 156
+      },
+      "rewards": [
+        {
+          "type": "ReputationPenaltyRate",
+          "id": "Meta Reward Impatience",
+          "zh": "女王的耐心",
+          "en": "Queen's Patience",
+          "desc_zh": "女王急躁值的上升速度永久性 -2%。"
+        },
+        {
+          "type": "BlightPostUpgradesUnlock",
+          "id": "Meta Reward Blight Post Upgrades Unlock",
+          "zh": "防疫站升级",
+          "en": "Blight Post Upgrades",
+          "desc_zh": "解锁升级防疫站的能力。"
+        }
+      ]
+    },
+    "Obsidian Archives Level 19": {
+      "id": "Obsidian Archives Level 19",
+      "structure_id": "3_Archives",
+      "structure_zh": "黑曜石档案",
+      "structure_en": "Obsidian Archive",
+      "level_index": 19,
+      "required_level": 19,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 168,
+        "Machinery": 40
+      },
+      "rewards": [
+        {
+          "type": "ReputationPenaltyRate",
+          "id": "Meta Reward Impatience",
+          "zh": "女王的耐心",
+          "en": "Queen's Patience",
+          "desc_zh": "女王急躁值的上升速度永久性 -2%。"
+        },
+        {
+          "type": "GracePeriod",
+          "id": "Meta Reward Grace Period",
+          "zh": "最后的抵抗",
+          "en": "Last Stand",
+          "desc_zh": "急躁值达到最高点之后，用于拯救定居点的时间 +30 秒。"
+        }
+      ]
+    },
+    "Obsidian Archives Level 20": {
+      "id": "Obsidian Archives Level 20",
+      "structure_id": "3_Archives",
+      "structure_zh": "黑曜石档案",
+      "structure_en": "Obsidian Archive",
+      "level_index": 20,
+      "required_level": 20,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 180,
+        "Machinery": 50,
+        "Artifacts": 50
+      },
+      "rewards": [
+        {
+          "type": "ReputationPenaltyRate",
+          "id": "Meta Reward Impatience",
+          "zh": "女王的耐心",
+          "en": "Queen's Patience",
+          "desc_zh": "女王急躁值的上升速度永久性 -2%。"
+        },
+        {
+          "type": "BonusVillagers",
+          "id": "Meta Reward Bonus Villagers",
+          "zh": "更多村民",
+          "en": "More Villagers",
+          "desc_zh": "在每个定居点开始时，你会获得一个额外的村民。"
+        }
+      ]
+    },
+    "Monastery Level 01": {
+      "id": "Monastery Level 01",
+      "structure_id": "4_Temple",
+      "structure_zh": "警戒之火修道院",
+      "structure_en": "Monastery of the Vigilant Flame",
+      "level_index": 1,
+      "required_level": 2,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 10
+      },
+      "rewards": [
+        {
+          "type": "FuelRate",
+          "id": "Meta Reward Burning Duration",
+          "zh": "永不熄灭的火焰",
+          "en": "Everlasting Flames",
+          "desc_zh": "你在火塘中的燃料消耗将永久减少 2%。"
+        },
+        {
+          "type": "EmbarkGood",
+          "id": "Meta Reward Embark Goods Stone",
+          "zh": "解锁出发携带：石材",
+          "en": "Embarkation Bonus: {0}",
+          "desc_zh": "你获得了一项新的起步奖励，可在开始建造定居点时选择：{0}"
+        },
+        {
+          "type": "EmbarkGood",
+          "id": "Meta Reward Embark Goods Clay",
+          "zh": "解锁出发携带：粘土",
+          "en": "Embarkation Bonus: {0}",
+          "desc_zh": "你获得了一项新的起步奖励，可在开始建造定居点时选择：{0}"
+        }
+      ]
+    },
+    "Monastery Level 02": {
+      "id": "Monastery Level 02",
+      "structure_id": "4_Temple",
+      "structure_zh": "警戒之火修道院",
+      "structure_en": "Monastery of the Vigilant Flame",
+      "level_index": 2,
+      "required_level": 3,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 12
+      },
+      "rewards": [
+        {
+          "type": "FuelRate",
+          "id": "Meta Reward Burning Duration",
+          "zh": "永不熄灭的火焰",
+          "en": "Everlasting Flames",
+          "desc_zh": "你在火塘中的燃料消耗将永久减少 2%。"
+        },
+        {
+          "type": "SeasonRewardsAmount",
+          "id": "Meta Reward Cornerstone",
+          "zh": "额外的基石选择",
+          "en": "Additional Cornerstone Choice",
+          "desc_zh": "你在每年年初挑选基石时增加一个选项。"
+        }
+      ]
+    },
+    "Monastery Level 03": {
+      "id": "Monastery Level 03",
+      "structure_id": "4_Temple",
+      "structure_zh": "警戒之火修道院",
+      "structure_en": "Monastery of the Vigilant Flame",
+      "level_index": 3,
+      "required_level": 5,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 24,
+        "Machinery": 3
+      },
+      "rewards": [
+        {
+          "type": "FuelRate",
+          "id": "Meta Reward Burning Duration",
+          "zh": "永不熄灭的火焰",
+          "en": "Everlasting Flames",
+          "desc_zh": "你在火塘中的燃料消耗将永久减少 2%。"
+        },
+        {
+          "type": "CornerstonesRerolls",
+          "id": "Meta Reward Cornerstone Reroll",
+          "zh": "基石重选次数",
+          "en": "Cornerstone Reroll Charge",
+          "desc_zh": "每个定居点的基石重选次数 +1。"
+        }
+      ]
+    },
+    "Monastery Level 04": {
+      "id": "Monastery Level 04",
+      "structure_id": "4_Temple",
+      "structure_zh": "警戒之火修道院",
+      "structure_en": "Monastery of the Vigilant Flame",
+      "level_index": 4,
+      "required_level": 6,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 30,
+        "Artifacts": 6
+      },
+      "rewards": [
+        {
+          "type": "FuelRate",
+          "id": "Meta Reward Burning Duration",
+          "zh": "永不熄灭的火焰",
+          "en": "Everlasting Flames",
+          "desc_zh": "你在火塘中的燃料消耗将永久减少 2%。"
+        },
+        {
+          "type": "EmbarkGood",
+          "id": "Meta Reward Embark Goods Coal",
+          "zh": "解锁出发携带：煤炭",
+          "en": "Embarkation Bonus: {0}",
+          "desc_zh": "你获得了一项新的起步奖励，可在开始建造定居点时选择：{0}"
+        },
+        {
+          "type": "EmbarkGood",
+          "id": "Meta Reward Embark Goods Oil",
+          "zh": "解锁出发携带：油",
+          "en": "Embarkation Bonus: {0}",
+          "desc_zh": "你获得了一项新的起步奖励，可在开始建造定居点时选择：{0}"
+        }
+      ]
+    },
+    "Monastery Level 05": {
+      "id": "Monastery Level 05",
+      "structure_id": "4_Temple",
+      "structure_zh": "警戒之火修道院",
+      "structure_en": "Monastery of the Vigilant Flame",
+      "level_index": 5,
+      "required_level": 8,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 48
+      },
+      "rewards": [
+        {
+          "type": "FuelRate",
+          "id": "Meta Reward Burning Duration",
+          "zh": "永不熄灭的火焰",
+          "en": "Everlasting Flames",
+          "desc_zh": "你在火塘中的燃料消耗将永久减少 2%。"
+        },
+        {
+          "type": "RevealEffect",
+          "id": "Meta Reward Passive Lizards",
+          "zh": "初始能力 - 蜥蜴",
+          "en": "Starting Ability: Lizards",
+          "desc_zh": "解锁该物种的初始能力：{0}\n\n{1}。在某个物种加入到你的城镇之后，初始能力会立即生效。"
+        }
+      ]
+    },
+    "Monastery Level 06": {
+      "id": "Monastery Level 06",
+      "structure_id": "4_Temple",
+      "structure_zh": "警戒之火修道院",
+      "structure_en": "Monastery of the Vigilant Flame",
+      "level_index": 6,
+      "required_level": 9,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 60,
+        "Machinery": 12
+      },
+      "rewards": [
+        {
+          "type": "FuelRate",
+          "id": "Meta Reward Burning Duration",
+          "zh": "永不熄灭的火焰",
+          "en": "Everlasting Flames",
+          "desc_zh": "你在火塘中的燃料消耗将永久减少 2%。"
+        },
+        {
+          "type": "HearthServices",
+          "id": "Meta Reward Hearth Services",
+          "zh": "公共空间",
+          "en": "The Commons",
+          "desc_zh": "你可以利用公共空间来扩展主火塘区域。公共空间是一个共享空间，村民可以在这里满足服务需求。在此满足需求所获得的满意度加成要低于在专门建筑中获得的加成。"
+        }
+      ]
+    },
+    "Monastery Level 07": {
+      "id": "Monastery Level 07",
+      "structure_id": "4_Temple",
+      "structure_zh": "警戒之火修道院",
+      "structure_en": "Monastery of the Vigilant Flame",
+      "level_index": 7,
+      "required_level": 10,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 60,
+        "Machinery": 12
+      },
+      "rewards": [
+        {
+          "type": "FuelRate",
+          "id": "Meta Reward Burning Duration",
+          "zh": "永不熄灭的火焰",
+          "en": "Everlasting Flames",
+          "desc_zh": "你在火塘中的燃料消耗将永久减少 2%。"
+        },
+        {
+          "type": "SeasonRewardsAmount",
+          "id": "Meta Reward Cornerstone",
+          "zh": "额外的基石选择",
+          "en": "Additional Cornerstone Choice",
+          "desc_zh": "你在每年年初挑选基石时增加一个选项。"
+        }
+      ]
+    },
+    "Monastery Level 08": {
+      "id": "Monastery Level 08",
+      "structure_id": "4_Temple",
+      "structure_zh": "警戒之火修道院",
+      "structure_en": "Monastery of the Vigilant Flame",
+      "level_index": 8,
+      "required_level": 12,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 84,
+        "Machinery": 12,
+        "Artifacts": 12
+      },
+      "rewards": [
+        {
+          "type": "FuelRate",
+          "id": "Meta Reward Burning Duration",
+          "zh": "永不熄灭的火焰",
+          "en": "Everlasting Flames",
+          "desc_zh": "你在火塘中的燃料消耗将永久减少 2%。"
+        },
+        {
+          "type": "CornerstonesRerolls",
+          "id": "Meta Reward Cornerstone Reroll",
+          "zh": "基石重选次数",
+          "en": "Cornerstone Reroll Charge",
+          "desc_zh": "每个定居点的基石重选次数 +1。"
+        }
+      ]
+    },
+    "Monastery Level 09": {
+      "id": "Monastery Level 09",
+      "structure_id": "4_Temple",
+      "structure_zh": "警戒之火修道院",
+      "structure_en": "Monastery of the Vigilant Flame",
+      "level_index": 9,
+      "required_level": 13,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 96
+      },
+      "rewards": [
+        {
+          "type": "FuelRate",
+          "id": "Meta Reward Burning Duration",
+          "zh": "永不熄灭的火焰",
+          "en": "Everlasting Flames",
+          "desc_zh": "你在火塘中的燃料消耗将永久减少 2%。"
+        },
+        {
+          "type": "CaravanGood",
+          "id": "Meta Reward Guaranteed Fabric",
+          "zh": "所有商队开局固定携带 布料 ×7",
+          "en": "Starting Resources: {0}",
+          "desc_zh": "你每创立一个定居点时都可获得额外资源：{2} {0}。"
+        }
+      ]
+    },
+    "Monastery Level 10": {
+      "id": "Monastery Level 10",
+      "structure_id": "4_Temple",
+      "structure_zh": "警戒之火修道院",
+      "structure_en": "Monastery of the Vigilant Flame",
+      "level_index": 10,
+      "required_level": 16,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 132,
+        "Machinery": 30
+      },
+      "rewards": [
+        {
+          "type": "FuelRate",
+          "id": "Meta Reward Burning Duration",
+          "zh": "永不熄灭的火焰",
+          "en": "Everlasting Flames",
+          "desc_zh": "你在火塘中的燃料消耗将永久减少 2%。"
+        },
+        {
+          "type": "CornerstonesRerolls",
+          "id": "Meta Reward Cornerstone Reroll",
+          "zh": "基石重选次数",
+          "en": "Cornerstone Reroll Charge",
+          "desc_zh": "每个定居点的基石重选次数 +1。"
+        }
+      ]
+    },
+    "Monastery Level 11": {
+      "id": "Monastery Level 11",
+      "structure_id": "4_Temple",
+      "structure_zh": "警戒之火修道院",
+      "structure_en": "Monastery of the Vigilant Flame",
+      "level_index": 11,
+      "required_level": 17,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 144
+      },
+      "rewards": [
+        {
+          "type": "FuelRate",
+          "id": "Meta Reward Burning Duration",
+          "zh": "永不熄灭的火焰",
+          "en": "Everlasting Flames",
+          "desc_zh": "你在火塘中的燃料消耗将永久减少 2%。"
+        },
+        {
+          "type": "EmbarkEffect",
+          "id": "Meta Reward Embark Perk Scrolls 3pm",
+          "zh": "解锁出发效果：卷轴供给 +3/分",
+          "en": "Embarkation Bonus: {0}",
+          "desc_zh": "你获得了一项新的起步奖励，可在开始建造定居点时选择：{0}"
+        },
+        {
+          "type": "EmbarkEffect",
+          "id": "Meta Reward Embark Perk Incense 3pm",
+          "zh": "解锁出发效果：熏香供给 +3/分",
+          "en": "Embarkation Bonus: {0}",
+          "desc_zh": "你获得了一项新的起步奖励，可在开始建造定居点时选择：{0}"
+        }
+      ]
+    },
+    "Monastery Level 12": {
+      "id": "Monastery Level 12",
+      "structure_id": "4_Temple",
+      "structure_zh": "警戒之火修道院",
+      "structure_en": "Monastery of the Vigilant Flame",
+      "level_index": 12,
+      "required_level": 18,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 156,
+        "Artifacts": 40
+      },
+      "rewards": [
+        {
+          "type": "FuelRate",
+          "id": "Meta Reward Burning Duration",
+          "zh": "永不熄灭的火焰",
+          "en": "Everlasting Flames",
+          "desc_zh": "你在火塘中的燃料消耗将永久减少 2%。"
+        },
+        {
+          "type": "HouseUpgradesUnlock",
+          "id": "House Upgrades Unlock - Lizards",
+          "zh": "房屋升级 - 蜥蜴",
+          "en": "House Upgrades: Lizards",
+          "desc_zh": "解锁升级蜥蜴屋的能力。"
+        }
+      ]
+    },
+    "Monastery Level 13": {
+      "id": "Monastery Level 13",
+      "structure_id": "4_Temple",
+      "structure_zh": "警戒之火修道院",
+      "structure_en": "Monastery of the Vigilant Flame",
+      "level_index": 13,
+      "required_level": 20,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 180
+      },
+      "rewards": [
+        {
+          "type": "FuelRate",
+          "id": "Meta Reward Burning Duration",
+          "zh": "永不熄灭的火焰",
+          "en": "Everlasting Flames",
+          "desc_zh": "你在火塘中的燃料消耗将永久减少 2%。"
+        },
+        {
+          "type": "HearthSacraficeTimeRate",
+          "id": "Meta Reward Sacrifice Cost",
+          "zh": "献祭火焰",
+          "en": "Sacrificial Flames",
+          "desc_zh": "古老火塘中所献祭资源的燃烧时间延长 10%。"
+        }
+      ]
+    },
+    "First Dawn Level 01": {
+      "id": "First Dawn Level 01",
+      "structure_id": "5_FirstDawn",
+      "structure_zh": "第一黎明总部",
+      "structure_en": "First Dawn Headquarters",
+      "level_index": 1,
+      "required_level": 3,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 12
+      },
+      "rewards": [
+        {
+          "type": "GlobalExtraProductionChance",
+          "id": "Meta Reward Bonus Yield",
+          "zh": "意外之财",
+          "en": "Unforeseen Riches",
+          "desc_zh": "全局产量翻倍几率永久 +1%。"
+        },
+        {
+          "type": "CurrencyMultiplayer",
+          "id": "Meta Reward Meta Resources",
+          "zh": "更多城堡资源",
+          "en": "More Citadel Resources",
+          "desc_zh": "每有一个完成的定居点，获得的城堡资源 +10%。"
+        }
+      ]
+    },
+    "First Dawn Level 02": {
+      "id": "First Dawn Level 02",
+      "structure_id": "5_FirstDawn",
+      "structure_zh": "第一黎明总部",
+      "structure_en": "First Dawn Headquarters",
+      "level_index": 2,
+      "required_level": 4,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 18
+      },
+      "rewards": [
+        {
+          "type": "GlobalExtraProductionChance",
+          "id": "Meta Reward Bonus Yield",
+          "zh": "意外之财",
+          "en": "Unforeseen Riches",
+          "desc_zh": "全局产量翻倍几率永久 +1%。"
+        },
+        {
+          "type": "EmbarkGood",
+          "id": "Meta Reward Embark Goods Vegetables",
+          "zh": "解锁出发携带：蔬菜",
+          "en": "Embarkation Bonus: {0}",
+          "desc_zh": "你获得了一项新的起步奖励，可在开始建造定居点时选择：{0}"
+        },
+        {
+          "type": "EmbarkGood",
+          "id": "Meta Reward Embark Goods Meat",
+          "zh": "解锁出发携带：肉",
+          "en": "Embarkation Bonus: {0}",
+          "desc_zh": "你获得了一项新的起步奖励，可在开始建造定居点时选择：{0}"
+        }
+      ]
+    },
+    "First Dawn Level 03": {
+      "id": "First Dawn Level 03",
+      "structure_id": "5_FirstDawn",
+      "structure_zh": "第一黎明总部",
+      "structure_en": "First Dawn Headquarters",
+      "level_index": 3,
+      "required_level": 6,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 30
+      },
+      "rewards": [
+        {
+          "type": "GlobalExtraProductionChance",
+          "id": "Meta Reward Bonus Yield",
+          "zh": "意外之财",
+          "en": "Unforeseen Riches",
+          "desc_zh": "全局产量翻倍几率永久 +1%。"
+        },
+        {
+          "type": "EmbarkEffect",
+          "id": "Meta Reward Embark Blueprint Herbalist",
+          "zh": "解锁出发携带：草药师营地蓝图",
+          "en": "Embarkation Bonus: {0}",
+          "desc_zh": "你获得了一项新的起步奖励，可在开始建造定居点时选择：{0}"
+        }
+      ]
+    },
+    "First Dawn Level 04": {
+      "id": "First Dawn Level 04",
+      "structure_id": "5_FirstDawn",
+      "structure_zh": "第一黎明总部",
+      "structure_en": "First Dawn Headquarters",
+      "level_index": 4,
+      "required_level": 8,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 48
+      },
+      "rewards": [
+        {
+          "type": "GlobalExtraProductionChance",
+          "id": "Meta Reward Bonus Yield",
+          "zh": "意外之财",
+          "en": "Unforeseen Riches",
+          "desc_zh": "全局产量翻倍几率永久 +1%。"
+        },
+        {
+          "type": "FactionsActivation",
+          "id": "Meta Reward Faction Green",
+          "zh": "解锁第一黎明公司贸易路线",
+          "en": "Meta Reward Faction Green",
+          "desc_zh": "你可以在火山城与“第一黎明”的代表们创建贸易路线。"
+        }
+      ]
+    },
+    "First Dawn Level 05": {
+      "id": "First Dawn Level 05",
+      "structure_id": "5_FirstDawn",
+      "structure_zh": "第一黎明总部",
+      "structure_en": "First Dawn Headquarters",
+      "level_index": 5,
+      "required_level": 9,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 60
+      },
+      "rewards": [
+        {
+          "type": "GlobalExtraProductionChance",
+          "id": "Meta Reward Bonus Yield",
+          "zh": "意外之财",
+          "en": "Unforeseen Riches",
+          "desc_zh": "全局产量翻倍几率永久 +1%。"
+        },
+        {
+          "type": "CurrencyMultiplayer",
+          "id": "Meta Reward Meta Resources",
+          "zh": "更多城堡资源",
+          "en": "More Citadel Resources",
+          "desc_zh": "每有一个完成的定居点，获得的城堡资源 +10%。"
+        }
+      ]
+    },
+    "First Dawn Level 06": {
+      "id": "First Dawn Level 06",
+      "structure_id": "5_FirstDawn",
+      "structure_zh": "第一黎明总部",
+      "structure_en": "First Dawn Headquarters",
+      "level_index": 6,
+      "required_level": 10,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 60,
+        "Machinery": 12,
+        "Artifacts": 12
+      },
+      "rewards": [
+        {
+          "type": "GlobalExtraProductionChance",
+          "id": "Meta Reward Bonus Yield",
+          "zh": "意外之财",
+          "en": "Unforeseen Riches",
+          "desc_zh": "全局产量翻倍几率永久 +1%。"
+        },
+        {
+          "type": "RevealEffect",
+          "id": "Meta Reward Passive Humans",
+          "zh": "初始能力 - 人类",
+          "en": "Starting Ability: Humans",
+          "desc_zh": "解锁该物种的初始能力：{0}\n\n{1}。在某个物种加入到你的城镇之后，初始能力会立即生效。"
+        }
+      ]
+    },
+    "First Dawn Level 07": {
+      "id": "First Dawn Level 07",
+      "structure_id": "5_FirstDawn",
+      "structure_zh": "第一黎明总部",
+      "structure_en": "First Dawn Headquarters",
+      "level_index": 7,
+      "required_level": 12,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 84
+      },
+      "rewards": [
+        {
+          "type": "GlobalExtraProductionChance",
+          "id": "Meta Reward Bonus Yield",
+          "zh": "意外之财",
+          "en": "Unforeseen Riches",
+          "desc_zh": "全局产量翻倍几率永久 +1%。"
+        },
+        {
+          "type": "EmbarkEffect",
+          "id": "Meta Reward Embark Blueprint Small Farm",
+          "zh": "解锁出发携带：小型农场蓝图",
+          "en": "Embarkation Bonus: {0}",
+          "desc_zh": "你获得了一项新的起步奖励，可在开始建造定居点时选择：{0}"
+        }
+      ]
+    },
+    "First Dawn Level 08": {
+      "id": "First Dawn Level 08",
+      "structure_id": "5_FirstDawn",
+      "structure_zh": "第一黎明总部",
+      "structure_en": "First Dawn Headquarters",
+      "level_index": 8,
+      "required_level": 13,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 96,
+        "Artifacts": 18
+      },
+      "rewards": [
+        {
+          "type": "GlobalExtraProductionChance",
+          "id": "Meta Reward Bonus Yield",
+          "zh": "意外之财",
+          "en": "Unforeseen Riches",
+          "desc_zh": "全局产量翻倍几率永久 +1%。"
+        },
+        {
+          "type": "EmbarkEffect",
+          "id": "Meta Reward Embark Blueprint Plantation",
+          "zh": "解锁出发携带：种植园蓝图",
+          "en": "Embarkation Bonus: {0}",
+          "desc_zh": "你获得了一项新的起步奖励，可在开始建造定居点时选择：{0}"
+        }
+      ]
+    },
+    "First Dawn Level 09": {
+      "id": "First Dawn Level 09",
+      "structure_id": "5_FirstDawn",
+      "structure_zh": "第一黎明总部",
+      "structure_en": "First Dawn Headquarters",
+      "level_index": 9,
+      "required_level": 14,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 108,
+        "Machinery": 24,
+        "Artifacts": 24
+      },
+      "rewards": [
+        {
+          "type": "GlobalExtraProductionChance",
+          "id": "Meta Reward Bonus Yield",
+          "zh": "意外之财",
+          "en": "Unforeseen Riches",
+          "desc_zh": "全局产量翻倍几率永久 +1%。"
+        },
+        {
+          "type": "EmbarkEffect",
+          "id": "Meta Reward Embark Blueprint Herb Garden",
+          "zh": "解锁出发携带：草药园蓝图",
+          "en": "Embarkation Bonus: {0}",
+          "desc_zh": "你获得了一项新的起步奖励，可在开始建造定居点时选择：{0}"
+        }
+      ]
+    },
+    "First Dawn Level 10": {
+      "id": "First Dawn Level 10",
+      "structure_id": "5_FirstDawn",
+      "structure_zh": "第一黎明总部",
+      "structure_en": "First Dawn Headquarters",
+      "level_index": 10,
+      "required_level": 15,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 120
+      },
+      "rewards": [
+        {
+          "type": "GlobalExtraProductionChance",
+          "id": "Meta Reward Bonus Yield",
+          "zh": "意外之财",
+          "en": "Unforeseen Riches",
+          "desc_zh": "全局产量翻倍几率永久 +1%。"
+        },
+        {
+          "type": "CurrencyMultiplayer",
+          "id": "Meta Reward Meta Resources",
+          "zh": "更多城堡资源",
+          "en": "More Citadel Resources",
+          "desc_zh": "每有一个完成的定居点，获得的城堡资源 +10%。"
+        }
+      ]
+    },
+    "First Dawn Level 11": {
+      "id": "First Dawn Level 11",
+      "structure_id": "5_FirstDawn",
+      "structure_zh": "第一黎明总部",
+      "structure_en": "First Dawn Headquarters",
+      "level_index": 11,
+      "required_level": 17,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 144
+      },
+      "rewards": [
+        {
+          "type": "GlobalExtraProductionChance",
+          "id": "Meta Reward Bonus Yield",
+          "zh": "意外之财",
+          "en": "Unforeseen Riches",
+          "desc_zh": "全局产量翻倍几率永久 +1%。"
+        },
+        {
+          "type": "HouseUpgradesUnlock",
+          "id": "House Upgrades Unlock - Humans",
+          "zh": "房屋升级 - 人类",
+          "en": "House Upgrades: Humans",
+          "desc_zh": "解锁升级人类住宅的能力。"
+        }
+      ]
+    },
+    "First Dawn Level 12": {
+      "id": "First Dawn Level 12",
+      "structure_id": "5_FirstDawn",
+      "structure_zh": "第一黎明总部",
+      "structure_en": "First Dawn Headquarters",
+      "level_index": 12,
+      "required_level": 18,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 156,
+        "Machinery": 40
+      },
+      "rewards": [
+        {
+          "type": "GlobalExtraProductionChance",
+          "id": "Meta Reward Bonus Yield",
+          "zh": "意外之财",
+          "en": "Unforeseen Riches",
+          "desc_zh": "全局产量翻倍几率永久 +1%。"
+        },
+        {
+          "type": "BonusFarmArea",
+          "id": "Meta Reward Farm Range",
+          "zh": "农庄范围增大",
+          "en": "Farm Range Increase",
+          "desc_zh": "你所有农庄的范围增加 1 个地块。"
+        }
+      ]
+    },
+    "First Dawn Level 13": {
+      "id": "First Dawn Level 13",
+      "structure_id": "5_FirstDawn",
+      "structure_zh": "第一黎明总部",
+      "structure_en": "First Dawn Headquarters",
+      "level_index": 13,
+      "required_level": 20,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 180,
+        "Machinery": 50,
+        "Artifacts": 50
+      },
+      "rewards": [
+        {
+          "type": "GlobalExtraProductionChance",
+          "id": "Meta Reward Bonus Yield",
+          "zh": "意外之财",
+          "en": "Unforeseen Riches",
+          "desc_zh": "全局产量翻倍几率永久 +1%。"
+        },
+        {
+          "type": "EmbarkEffect",
+          "id": "Meta Reward Embark Blueprint Fishing Hut",
+          "zh": "解锁出发携带：渔夫小屋蓝图",
+          "en": "Embarkation Bonus: {0}",
+          "desc_zh": "你获得了一项新的起步奖励，可在开始建造定居点时选择：{0}"
+        }
+      ]
+    },
+    "Vanguard Spire Level 01": {
+      "id": "Vanguard Spire Level 01",
+      "structure_id": "6_ResearchTower",
+      "structure_zh": "先锋尖塔",
+      "structure_en": "Vanguard Spire",
+      "level_index": 1,
+      "required_level": 4,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 18,
+        "Machinery": 3
+      },
+      "rewards": [
+        {
+          "type": "RawDepositsCharges",
+          "id": "Meta Reward Node Charges",
+          "zh": "采集技能",
+          "en": "Gathering Technique",
+          "desc_zh": "所有采集节点的可采集储量永久性 +1。"
+        },
+        {
+          "type": "EssentialRacialBuilding",
+          "id": "Meta Reward Essential Human House",
+          "zh": "永久解锁基础建筑：人类住宅",
+          "en": "Essential Blueprint: {0}",
+          "desc_zh": "为你的重要建筑池增加一幅蓝图：{0}。\n\n{1}"
+        }
+      ]
+    },
+    "Vanguard Spire Level 02": {
+      "id": "Vanguard Spire Level 02",
+      "structure_id": "6_ResearchTower",
+      "structure_zh": "先锋尖塔",
+      "structure_en": "Vanguard Spire",
+      "level_index": 2,
+      "required_level": 5,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 24,
+        "Machinery": 3
+      },
+      "rewards": [
+        {
+          "type": "RawDepositsCharges",
+          "id": "Meta Reward Node Charges",
+          "zh": "采集技能",
+          "en": "Gathering Technique",
+          "desc_zh": "所有采集节点的可采集储量永久性 +1。"
+        },
+        {
+          "type": "EssentialRacialBuilding",
+          "id": "Meta Reward Essential Beaver House",
+          "zh": "永久解锁基础建筑：海狸住宅",
+          "en": "Essential Blueprint: {0}",
+          "desc_zh": "为你的重要建筑池增加一幅蓝图：{0}。\n\n{1}"
+        }
+      ]
+    },
+    "Vanguard Spire Level 03": {
+      "id": "Vanguard Spire Level 03",
+      "structure_id": "6_ResearchTower",
+      "structure_zh": "先锋尖塔",
+      "structure_en": "Vanguard Spire",
+      "level_index": 3,
+      "required_level": 6,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 30,
+        "Machinery": 6
+      },
+      "rewards": [
+        {
+          "type": "RawDepositsCharges",
+          "id": "Meta Reward Node Charges",
+          "zh": "采集技能",
+          "en": "Gathering Technique",
+          "desc_zh": "所有采集节点的可采集储量永久性 +1。"
+        },
+        {
+          "type": "EssentialRacialBuilding",
+          "id": "Meta Reward Essential Lizard House",
+          "zh": "永久解锁基础建筑：蜥蜴屋",
+          "en": "Essential Blueprint: {0}",
+          "desc_zh": "为你的重要建筑池增加一幅蓝图：{0}。\n\n{1}"
+        }
+      ]
+    },
+    "Vanguard Spire Level 04": {
+      "id": "Vanguard Spire Level 04",
+      "structure_id": "6_ResearchTower",
+      "structure_zh": "先锋尖塔",
+      "structure_en": "Vanguard Spire",
+      "level_index": 4,
+      "required_level": 7,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 36,
+        "Machinery": 6
+      },
+      "rewards": [
+        {
+          "type": "RawDepositsCharges",
+          "id": "Meta Reward Node Charges",
+          "zh": "采集技能",
+          "en": "Gathering Technique",
+          "desc_zh": "所有采集节点的可采集储量永久性 +1。"
+        },
+        {
+          "type": "EssentialRacialBuilding",
+          "id": "Meta Reward Essential Harpy House",
+          "zh": "永久解锁基础建筑：鸟身女怪屋",
+          "en": "Essential Blueprint: {0}",
+          "desc_zh": "为你的重要建筑池增加一幅蓝图：{0}。\n\n{1}"
+        }
+      ]
+    },
+    "Vanguard Spire Level 05": {
+      "id": "Vanguard Spire Level 05",
+      "structure_id": "6_ResearchTower",
+      "structure_zh": "先锋尖塔",
+      "structure_en": "Vanguard Spire",
+      "level_index": 5,
+      "required_level": 8,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 48
+      },
+      "rewards": [
+        {
+          "type": "RawDepositsCharges",
+          "id": "Meta Reward Node Charges",
+          "zh": "采集技能",
+          "en": "Gathering Technique",
+          "desc_zh": "所有采集节点的可采集储量永久性 +1。"
+        },
+        {
+          "type": "CaravanGood",
+          "id": "Meta Reward Guaranteed Bricks",
+          "zh": "所有商队开局固定携带 砖块 ×7",
+          "en": "Starting Resources: {0}",
+          "desc_zh": "你每创立一个定居点时都可获得额外资源：{2} {0}。"
+        }
+      ]
+    },
+    "Vanguard Spire Level 06": {
+      "id": "Vanguard Spire Level 06",
+      "structure_id": "6_ResearchTower",
+      "structure_zh": "先锋尖塔",
+      "structure_en": "Vanguard Spire",
+      "level_index": 6,
+      "required_level": 10,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 60
+      },
+      "rewards": [
+        {
+          "type": "RawDepositsCharges",
+          "id": "Meta Reward Node Charges",
+          "zh": "采集技能",
+          "en": "Gathering Technique",
+          "desc_zh": "所有采集节点的可采集储量永久性 +1。"
+        },
+        {
+          "type": "EssentialRacialBuilding",
+          "id": "Meta Reward Essential Fox House",
+          "zh": "永久解锁基础建筑：狐狸屋",
+          "en": "Essential Blueprint: {0}",
+          "desc_zh": "为你的重要建筑池增加一幅蓝图：{0}。\n\n{1}"
+        }
+      ]
+    },
+    "Vanguard Spire Level 07": {
+      "id": "Vanguard Spire Level 07",
+      "structure_id": "6_ResearchTower",
+      "structure_zh": "先锋尖塔",
+      "structure_en": "Vanguard Spire",
+      "level_index": 7,
+      "required_level": 11,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 72
+      },
+      "rewards": [
+        {
+          "type": "RawDepositsCharges",
+          "id": "Meta Reward Node Charges",
+          "zh": "采集技能",
+          "en": "Gathering Technique",
+          "desc_zh": "所有采集节点的可采集储量永久性 +1。"
+        },
+        {
+          "type": "RevealEffect",
+          "id": "Meta Reward Passive Harpies",
+          "zh": "初始能力 - 鸟身女怪",
+          "en": "Starting Ability: Harpies",
+          "desc_zh": "解锁该物种的初始能力：{0}\n\n{1}。在某个物种加入到你的城镇之后，初始能力会立即生效。"
+        }
+      ]
+    },
+    "Vanguard Spire Level 08": {
+      "id": "Vanguard Spire Level 08",
+      "structure_id": "6_ResearchTower",
+      "structure_zh": "先锋尖塔",
+      "structure_en": "Vanguard Spire",
+      "level_index": 8,
+      "required_level": 13,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 96
+      },
+      "rewards": [
+        {
+          "type": "RawDepositsCharges",
+          "id": "Meta Reward Node Charges",
+          "zh": "采集技能",
+          "en": "Gathering Technique",
+          "desc_zh": "所有采集节点的可采集储量永久性 +1。"
+        },
+        {
+          "type": "NewcommersGoodsRate",
+          "id": "Meta Reward Newcomer Goods",
+          "zh": "新来者礼物",
+          "en": "Newcomer Gifts",
+          "desc_zh": "你定居点的新来者将携带更多资源。"
+        }
+      ]
+    },
+    "Vanguard Spire Level 09": {
+      "id": "Vanguard Spire Level 09",
+      "structure_id": "6_ResearchTower",
+      "structure_zh": "先锋尖塔",
+      "structure_en": "Vanguard Spire",
+      "level_index": 9,
+      "required_level": 14,
+      "dlc": 2,
+      "price": {
+        "Food Stockpiles": 108
+      },
+      "rewards": [
+        {
+          "type": "RawDepositsCharges",
+          "id": "Meta Reward Node Charges",
+          "zh": "采集技能",
+          "en": "Gathering Technique",
+          "desc_zh": "所有采集节点的可采集储量永久性 +1。"
+        },
+        {
+          "type": "EssentialRacialBuilding",
+          "id": "Meta Reward Essential Bat House",
+          "zh": "永久解锁基础建筑：蝙蝠屋",
+          "en": "Essential Blueprint: {0}",
+          "desc_zh": "为你的重要建筑池增加一幅蓝图：{0}。\n\n{1}"
+        }
+      ]
+    },
+    "Vanguard Spire Level 10": {
+      "id": "Vanguard Spire Level 10",
+      "structure_id": "6_ResearchTower",
+      "structure_zh": "先锋尖塔",
+      "structure_en": "Vanguard Spire",
+      "level_index": 10,
+      "required_level": 15,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 120,
+        "Machinery": 30
+      },
+      "rewards": [
+        {
+          "type": "RawDepositsCharges",
+          "id": "Meta Reward Node Charges",
+          "zh": "采集技能",
+          "en": "Gathering Technique",
+          "desc_zh": "所有采集节点的可采集储量永久性 +1。"
+        },
+        {
+          "type": "EmbarkEffect",
+          "id": "Meta Reward Embark Perk Ale 3pm",
+          "zh": "解锁出发效果：麦酒供给 +3/分",
+          "en": "Embarkation Bonus: {0}",
+          "desc_zh": "你获得了一项新的起步奖励，可在开始建造定居点时选择：{0}"
+        },
+        {
+          "type": "EmbarkEffect",
+          "id": "Meta Reward Embark Perk Training Gear 3pm",
+          "zh": "解锁出发效果：训练装备供给 +3/分",
+          "en": "Embarkation Bonus: {0}",
+          "desc_zh": "你获得了一项新的起步奖励，可在开始建造定居点时选择：{0}"
+        }
+      ]
+    },
+    "Vanguard Spire Level 11": {
+      "id": "Vanguard Spire Level 11",
+      "structure_id": "6_ResearchTower",
+      "structure_zh": "先锋尖塔",
+      "structure_en": "Vanguard Spire",
+      "level_index": 11,
+      "required_level": 16,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 132,
+        "Artifacts": 30
+      },
+      "rewards": [
+        {
+          "type": "RawDepositsCharges",
+          "id": "Meta Reward Node Charges",
+          "zh": "采集技能",
+          "en": "Gathering Technique",
+          "desc_zh": "所有采集节点的可采集储量永久性 +1。"
+        },
+        {
+          "type": "FactionsActivation",
+          "id": "Meta Reward Faction Blue",
+          "zh": "解锁被盗钥匙先锋贸易路线",
+          "en": "Meta Reward Faction Blue",
+          "desc_zh": "你可以在火山城与“先锋”的代表们创建贸易路线。"
+        }
+      ]
+    },
+    "Vanguard Spire Level 12": {
+      "id": "Vanguard Spire Level 12",
+      "structure_id": "6_ResearchTower",
+      "structure_zh": "先锋尖塔",
+      "structure_en": "Vanguard Spire",
+      "level_index": 12,
+      "required_level": 17,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 144,
+        "Artifacts": 40
+      },
+      "rewards": [
+        {
+          "type": "RawDepositsCharges",
+          "id": "Meta Reward Node Charges",
+          "zh": "采集技能",
+          "en": "Gathering Technique",
+          "desc_zh": "所有采集节点的可采集储量永久性 +1。"
+        },
+        {
+          "type": "HouseUpgradesUnlock",
+          "id": "House Upgrades Unlock - Harpies",
+          "zh": "房屋升级 - 鸟身女怪",
+          "en": "House Upgrades: Harpies",
+          "desc_zh": "解锁升级鸟身女怪屋的能力。"
+        }
+      ]
+    },
+    "Vanguard Spire Level 13": {
+      "id": "Vanguard Spire Level 13",
+      "structure_id": "6_ResearchTower",
+      "structure_zh": "先锋尖塔",
+      "structure_en": "Vanguard Spire",
+      "level_index": 13,
+      "required_level": 19,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 168,
+        "Artifacts": 40
+      },
+      "rewards": [
+        {
+          "type": "RawDepositsCharges",
+          "id": "Meta Reward Node Charges",
+          "zh": "采集技能",
+          "en": "Gathering Technique",
+          "desc_zh": "所有采集节点的可采集储量永久性 +1。"
+        },
+        {
+          "type": "EmbarkEffect",
+          "id": "Meta Reward Embark Perk Wine 3pm",
+          "zh": "解锁出发效果：葡萄酒供给 +3/分",
+          "en": "Embarkation Bonus: {0}",
+          "desc_zh": "你获得了一项新的起步奖励，可在开始建造定居点时选择：{0}"
+        },
+        {
+          "type": "EmbarkEffect",
+          "id": "Meta Reward Embark Perk Cosmetics 3pm",
+          "zh": "解锁出发效果：化妆品供给 +3/分",
+          "en": "Embarkation Bonus: {0}",
+          "desc_zh": "你获得了一项新的起步奖励，可在开始建造定居点时选择：{0}"
+        }
+      ]
+    },
+    "Vanguard Spire Level 14": {
+      "id": "Vanguard Spire Level 14",
+      "structure_id": "6_ResearchTower",
+      "structure_zh": "先锋尖塔",
+      "structure_en": "Vanguard Spire",
+      "level_index": 14,
+      "required_level": 20,
+      "dlc": 0,
+      "price": {
+        "Food Stockpiles": 180,
+        "Machinery": 50
+      },
+      "rewards": [
+        {
+          "type": "RawDepositsCharges",
+          "id": "Meta Reward Node Charges",
+          "zh": "采集技能",
+          "en": "Gathering Technique",
+          "desc_zh": "所有采集节点的可采集储量永久性 +1。"
+        },
+        {
+          "type": "NewcommersGoodsRate",
+          "id": "Meta Reward Newcomer Goods",
+          "zh": "新来者礼物",
+          "en": "Newcomer Gifts",
+          "desc_zh": "你定居点的新来者将携带更多资源。"
+        }
+      ]
     }
   }
 }

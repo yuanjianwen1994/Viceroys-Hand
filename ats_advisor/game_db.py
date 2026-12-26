@@ -73,7 +73,7 @@ class GameDB:
     def _apply_live_overlay(self, live: dict[str, Any]) -> None:
         if not isinstance(live, dict) or not live.get("ready"):
             return
-        for section in ("races", "goods", "needs", "buildings", "effects", "difficulties", "biomes", "traders", "deposits"):
+        for section in ("races", "goods", "needs", "buildings", "effects", "difficulties", "biomes", "traders", "deposits", "capital_structures", "capital_upgrades"):
             src = live.get(section)
             if not isinstance(src, dict):
                 continue
@@ -272,6 +272,15 @@ class GameDB:
 
     def all_buildings(self) -> dict[str, Any]:
         return self.db.get("buildings", {})
+
+    def get_deposit(self, deposit_id: str) -> dict[str, Any]:
+        return self.db.get("deposits", {}).get(deposit_id, {})
+
+    def all_capital_structures(self) -> dict[str, Any]:
+        return self.db.get("capital_structures", {})
+
+    def all_capital_upgrades(self) -> dict[str, Any]:
+        return self.db.get("capital_upgrades", {})
 
 
 def _norm(s: str) -> str:
